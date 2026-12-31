@@ -103,6 +103,8 @@ const full = (s: RunState) => s.stage.board.every(Boolean);
 const TIPS: Tip[] = [
   { key: 'full', when: (s) => full(s) && s.stage.pops > 0, text: () => 'No room left. Hold a goo to pop it and make space.' },
   { key: 'dry', when: (s) => s.stage.plays === 0 && s.stage.pops > 0, text: () => 'Out of plays, but you can still pop what is there.' },
+  { key: 'slick', when: (s) => s.stage.slick > 0 && s.stage.index > 0, text: (s) => `Slippery floor! Everything scores x${s.stage.slick + 1} until the stage ends. Now grow a big one.` },
+  { key: 'prime', when: (s) => s.stage.index >= 1 && s.stage.popsUsed === 0 && s.stage.biggestGoo >= 10 && s.stage.plays >= 6, text: () => 'Pop a goo of 10 early and the floor gets slippery: more points for the rest of the stage.' },
   { key: 'turn', when: (s) => s.stage.index === 1 && !s.stage.cleaner && s.stage.playsUsed === 0, text: () => 'Tap a tile to turn it before you drop it.' },
   { key: 'boss', when: (s) => !!s.stage.cleaner?.intent, text: () => 'Yellow stripes show what the cleaner does next. Work around them.' },
   { key: 'ability', when: (s) => s.ability.ready, text: (s) => `${engine.companions[s.ability.companion].name} is charged up. Tap it, bottom right.` },

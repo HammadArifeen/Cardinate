@@ -13,9 +13,9 @@ export const gridOf = (s: RunState, board: readonly (Tile | null)[] = s.stage.bo
 const litIn = (board: readonly (Tile | null)[], g: Group): number =>
   g.pips.reduce((n, p) => n + (board[pipCell(p)]?.lit.includes(pipIndex(p)) ? 1 : 0), 0);
 
-/** Zings and warm Fizz: the part of the multiplier that belongs to the goo itself. */
+/** Slick floor, Zings and warm Fizz: everything a goo is worth before the tile that woke it. */
 export const gooMult = (s: RunState, board: readonly (Tile | null)[], g: Group): number =>
-  g.zings + (mut(s, 'fusewarm') ? litIn(board, g) * M.fusewarm : 0);
+  s.stage.slick + g.zings + (mut(s, 'fusewarm') ? litIn(board, g) * M.fusewarm : 0);
 
 /** Bonuses from where the activated tile sits. */
 export function cellBonus(s: RunState, cell: number): number {

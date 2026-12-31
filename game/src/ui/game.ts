@@ -11,12 +11,12 @@ import { WORLDS } from '../contract/theme';
 import { go, route, skin, toast, world } from './store';
 
 export interface Hud {
-  score: number; target: number; plays: number; pops: number; tosses: number; crumbs: number;
+  slick: number; score: number; target: number; plays: number; pops: number; tosses: number; crumbs: number;
   charge: number; need: number; ready: boolean; bonus: BonusGoal | null;
   cleaner: CleanerId | null; intent: CleanerIntent | null; hurt: number;
 }
 const hudOf = (s: RunState): Hud => ({
-  score: s.stage.score, target: s.stage.target, plays: s.stage.plays, pops: s.stage.pops, tosses: s.stage.tosses, crumbs: s.crumbs,
+  slick: s.stage.slick, score: s.stage.score, target: s.stage.target, plays: s.stage.plays, pops: s.stage.pops, tosses: s.stage.tosses, crumbs: s.crumbs,
   charge: s.ability.charge, need: s.ability.need, ready: s.ability.ready, bonus: s.stage.bonus,
   cleaner: s.stage.cleaner?.id ?? null, intent: s.stage.cleaner?.intent ?? null, hurt: 0,
 });
@@ -96,7 +96,7 @@ export function onBoardEvent(ev: GameEvent) {
     case 'counts': up({ plays: ev.plays, pops: ev.pops, tosses: ev.tosses }); break;
     case 'bonus': up({ bonus: ev.goal }); if (ev.goal.done && !h.bonus?.done) toast('Bonus goal done!', 'gift'); break;
     case 'cleanerIntent': up({ intent: ev.intent }); break;
-    case 'refund': if (ev.plays) toast(`+${ev.plays} play${ev.plays > 1 ? 's' : ''}`, 'play', 1400); break;
+    case 'slick': up({ slick: ev.slick }); platform.haptic('success'); break;
     case 'cleared': platform.haptic('success'); break;
     case 'failed': platform.haptic('warning'); break;
   }

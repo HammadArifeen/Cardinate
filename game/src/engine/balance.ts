@@ -24,7 +24,7 @@
  */
 export const BOARD = 5;
 export const HAND_SIZE = 3;
-export const BASE = { plays: 14, pops: 3, tosses: 2 };
+export const BASE = { plays: 12, pops: 3, tosses: 2 };
 export const DAILY = { plays: 14, pops: 3, tosses: 2 };
 export const REVIVE = { plays: 3, pops: 1 };
 
@@ -34,18 +34,22 @@ export const CASCADE_MULT_CAP = 10;
 
 export const TIERS = [
   { name: 'PLOP', at: 0, mult: 2 },
-  { name: 'SPLAT', at: 10, mult: 5 },
-  { name: 'KERSPLOOSH', at: 20, mult: 10 },
-  { name: 'KABLOOEY', at: 35, mult: 11 },
+  { name: 'SPLAT', at: 10, mult: 3 },
+  { name: 'KERSPLOOSH', at: 20, mult: 5 },
+  { name: 'KABLOOEY', at: 35, mult: 8 },
   { name: 'OOZEMAGEDDON', at: 55, mult: 12 },
 ] as const;
-/** Popping early keeps pace with hoarding one giant goo only because it buys this many plays (see the sim). */
-export const REFUND_POP_SIZE = 20;
-export const REFUND_POP_PLAYS = 4;
+/**
+ * SLICK. A pop of this tier or better leaves the floor slippery: +2, and +1 per Zing
+ * that was in the goo, to every multiplier for the rest of the stage. Popping costs size, never multiplier.
+ * That is the heart of the game: small early pops are the investment, one enormous last pop is the payday.
+ */
+export const SLICK_TIER = 1;
+export const SLICK_POP = 2;
 export const FIZZ_POINTS = 60;
 
 /** Stage targets for the 12-stage run at grime 0; every 4th is a boss. */
-export const TARGETS = [160, 270, 500, 900, 1320, 1980, 2850, 4000, 5100, 6400, 7800, 9800];
+export const TARGETS = [150, 250, 450, 740, 1050, 1450, 1900, 2350, 3100, 3900, 4800, 6100];
 /** Endless: each stage past the run multiplies the target. */
 export const ENDLESS_GROWTH = 1.22;
 export const GRIMY_TARGET = 1.25;

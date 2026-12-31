@@ -280,6 +280,9 @@ export class Sfx {
       case 'refund':
         this.play('refund', t, { prio: 2, once: 0.05 }, (v) => { this.bell(v, 0.02, this.triad(3), 0.18); this.bell(v, 0.11, this.triad(5), 0.2, 0.6); this.bubble(v, 0, 330, 0.18); });
         return;
+      case 'slick':
+        this.play('slick', t, { prio: 2, once: 0.05 }, (v) => { [1, 3, 5].forEach((n, i) => this.bell(v, 0.02 + i * 0.06, this.triad(n), 0.17, 0.5)); this.bubble(v, 0, 240, 0.2); });
+        return;
       case 'crumbs':
         this.play('crumbs', t, { prio: 1, once: 0.05, room: 0.1 }, (v) => {
           const n = clamp(ev.amount, 1, 6);

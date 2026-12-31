@@ -139,6 +139,11 @@ export class Player {
       }
       case 'tileGone': return this.tilesGone(ev.cells, ev.why);
       case 'pop': return this.pop(ev);
+      case 'slick': {
+        const [x, y] = this.lastPop ?? [l.w / 2, l.by + l.side / 2];
+        b.fx.float(`FLOOR x${ev.slick + 1}`, clamp(x, 90, l.w - 90), y + 14, 27, '#FFFFFF', undefined, y - 56, 0.7, 0.6);
+        return this.wait(220);
+      }
       case 'refund': {
         const [x, y] = this.lastPop ?? [l.w / 2, l.by + l.side / 2], word = (n: number | undefined, one: string, many: string) => (n ? [`+${n} ${n > 1 ? many : one}`] : []), bits = [...word(ev.plays, 'PLAY', 'PLAYS'), ...word(ev.pops, 'POP', 'POPS'), ...word(ev.tosses, 'TOSS', 'TOSSES')];
         if (bits.length) b.fx.float(bits.join(' '), clamp(x, 80, l.w - 80), y + 8, 27, '#FFFFFF', undefined, y - 70, 0.6, 0.55);

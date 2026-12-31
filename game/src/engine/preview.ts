@@ -1,12 +1,12 @@
 import type { Cell, Group, PipPos, PlacePreview, PopPreview, RunState, Tile } from '../contract/types';
-import { M, REFUND_POP_SIZE, TIERS } from './balance';
+import { M, SLICK_POP, SLICK_TIER, TIERS } from './balance';
 import { biggest, cellIndex, inBoard } from './grid';
 import { mut } from './mutations';
 import { cellBonus, gooMult, gridOf, playBase, playFactor } from './resolve';
 
 const threshold = (s: RunState, tier: number): number => Math.ceil(TIERS[tier].at * (mut(s, 'bigbang') ? M.bigbang : 1));
 
-export interface PopFacts { group: Group; mult: number; tier: number; tierMult: number; points: number; refundsPlay: boolean; nextTierAt: number | null }
+export interface PopFacts { group: Group; mult: number; tier: number; tierMult: number; points: number; slick: number; nextTierAt: number | null }
 
 /** Everything a pop would do in points, or null if there is no goo there. */
 export function popFacts(s: RunState, at: PipPos): PopFacts | null {
@@ -19,7 +19,7 @@ export function popFacts(s: RunState, at: PipPos): PopFacts | null {
   return {
     group, mult, tier, tierMult: TIERS[tier].mult,
     points: group.size * mult * TIERS[tier].mult,
-    refundsPlay: group.size >= REFUND_POP_SIZE,
+    slick: sized >= SLICK_TIER ? SLICK_POP + group.zings : 0,
     nextTierAt: sized + 1 < TIERS.length ? threshold(s, sized + 1) : null,
   };
 }

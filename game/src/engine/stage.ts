@@ -1,5 +1,5 @@
 import type { AbilityTarget, Cell, CleanerId, PipPos, RunState, StageState } from '../contract/types';
-import { BASE, BOARD, CRUMBS, DAILY, ENDLESS_GROWTH, GRIME, GRIMY_TARGET, M, REFUND_POP_PLAYS, REVIVE, RUN_STAGES, STAGES_PER_WORLD, TARGETS } from './balance';
+import { BASE, BOARD, CRUMBS, DAILY, ENDLESS_GROWTH, GRIME, GRIMY_TARGET, M, REVIVE, RUN_STAGES, STAGES_PER_WORLD, TARGETS } from './balance';
 import { checkBonus, rollBonus } from './bonus';
 import { announce, POWERS, refreshIntent, tickCleaner, tickFoam } from './cleaners';
 import { abilityCouldHelp, baseNeed, chargeUp, emitCharge, runAbility } from './companions';
@@ -28,7 +28,7 @@ export const emptyStage = (index: number, world: number): StageState => ({
   mode: 'stage', index, world, target: 0, score: 0,
   board: Array(BOARD * BOARD).fill(null), foam: Array(BOARD * BOARD).fill(0),
   hand: [], drawPile: [], discard: [], plays: 0, pops: 0, tosses: 0, playsUsed: 0, popsUsed: 0,
-  cleaner: null, bonus: null, freePop: false, biggestGoo: 0, biggestPop: 0, bestPlay: 0, status: 'playing', revived: false,
+  cleaner: null, bonus: null, freePop: false, slick: 0, biggestGoo: 0, biggestPop: 0, bestPlay: 0, status: 'playing', revived: false,
 });
 
 /** The Inspector ends world 3; the other bosses are dealt without repeats. */
@@ -184,9 +184,9 @@ export function pop(c: Ctx, at: PipPos): void {
   const clean = adjacentTiles(s, cells).filter((t) => !pipCount(t)).map((t) => st.board.indexOf(t));
   if (clean.length) emit(c, { e: 'tileGone', cells: removeAt(s, clean), why: 'pop' });
 
-  if (f.refundsPlay) {
-    st.plays += REFUND_POP_PLAYS;
-    emit(c, { e: 'refund', plays: REFUND_POP_PLAYS, why: 'bigpop' });
+  if (f.slick) {
+    st.slick += f.slick;
+    emit(c, { e: 'slick', slick: st.slick });
   }
   if (mut(s, 'perpetual') && group.size >= M.perpetualSize && s.x.perpetual < M.perpetualTimes) {
     s.x.perpetual++;

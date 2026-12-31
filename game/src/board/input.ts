@@ -322,7 +322,7 @@ export class Input {
       if (!full || was < 1) b.cue({ c: 'popCharge', t: c.t });
       if (this.t > 0.2) {
         const p = c.preview;
-        this.say(c.x, c.y - Math.max(40, l.cell * 0.62) - 16, full ? `${p.tierName}!` : p.tierName, `+${Math.round(p.points * (0.2 + 0.8 * c.t))}${p.refundsPlay ? ', +1 play' : ''}`, 1e9);
+        this.say(c.x, c.y - Math.max(40, l.cell * 0.62) - 16, full ? `${p.tierName}!` : p.tierName, `+${Math.round(p.points * (0.2 + 0.8 * c.t))}${p.slick ? `, floor +${p.slick}` : ''}`, 1e9);
       }
     }
     if (this.relax > 0) { if (b.player.running) this.relax = 0; else if ((this.relax -= dt) <= 0) { for (const n of this.swollen) { n.swell = 0; n.heatT = 0; } this.swollen = []; } }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Tile } from '../contract/types';
-import { CASCADE_LIMIT, FIZZ_POINTS, FOAM_PLAYS, REFUND_POP_PLAYS, TIERS } from './balance';
+import { CASCADE_LIMIT, FIZZ_POINTS, FOAM_PLAYS, SLICK_POP, TIERS } from './balance';
 import { cellIndex } from './grid';
 import { engine } from './index';
 import { act, at, config, find, FULL, newRun, pip, scene, tile } from './testkit';
@@ -125,9 +125,9 @@ describe('pop', () => {
     const g = pip(0, n % 9 ? 4 : 0, 0);
     const tier = TIERS.reduce((m, t, i) => (n >= t.at ? i : m), 0);
     const p = engine.previewPop(s, g)!;
-    expect(p).toMatchObject({ ok: true, tier, points: n * TIERS[tier].mult, refundsPlay: n >= 20, nextTierAt: TIERS[tier + 1]?.at ?? null });
+    expect(p).toMatchObject({ ok: true, tier, points: n * TIERS[tier].mult, slick: n >= 10 ? SLICK_POP : 0, nextTierAt: TIERS[tier + 1]?.at ?? null });
     const r = act(s, { t: 'pop', at: g });
-    expect(r.state.stage).toMatchObject({ score: p.points, pops: s.stage.pops - 1, plays: s.stage.plays + (n >= 20 ? REFUND_POP_PLAYS : 0), playsUsed: 0 });
+    expect(r.state.stage).toMatchObject({ score: p.points, pops: s.stage.pops - 1, plays: s.stage.plays, slick: n >= 10 ? SLICK_POP : 0, playsUsed: 0 });
     expect(r.state.stage.board.every((t) => !t)).toBe(true);
   });
   it('keeps tiles with goo left and clears pipless neighbours', () => {

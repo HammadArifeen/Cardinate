@@ -206,3 +206,6 @@
   .rn-play .btn, .rn-result .btn { font-size: 17px; } .rn-play .btn.big, .rn-result .btn.big { font-size: 20px; padding-left: 14px; padding-right: 14px; } .rn-play .btn.line { font-size: 17px; padding-left: 14px; padding-right: 14px; } .rn-pair .btn { font-size: 16px !important; padding: 4px 14px 8px; }
   .rn-plays b { font-size: 38px; } .rn-bench .rn-slot { width: 80px; height: 80px; margin-top: -48px; } .rn-slot svg { width: 72px; height: auto; } .rn-bench.fuse .rn-out { width: 116px; height: 116px; } .rn-bench.fuse .rn-out svg { width: 112px; height: auto; } .rn-doorrow { gap: 6px; } .rn-doorrow b { font-size: 16px; }
 }
+
+.rn-slick { position: absolute; left: 14px; bottom: calc(100% - 9px); z-index: -1; height: 44px; padding: 0 16px 12px; border-radius: 18px 18px 0 0; background: var(--goo); color: var(--on-goo); font: 400 16px/1 var(--display); animation: rn-slick .5s var(--spring); } .rn-slick b { font-size: 22px; font-weight: 400; margin-left: 3px; }
+@keyframes rn-slick { from { transform: translateY(100%); } }

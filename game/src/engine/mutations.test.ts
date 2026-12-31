@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MutationId, RunState, Tile } from '../contract/types';
-import { BASE, CRUMBS, FIZZ_POINTS, HAND_SIZE, M, REFUND_POP_PLAYS, TARGETS } from './balance';
+import { BASE, CRUMBS, FIZZ_POINTS, HAND_SIZE, M, TARGETS } from './balance';
 import { engine } from './index';
 import { MUTATION_IDS } from './mutations';
 import { act, at, find, FULL, newRun, pip, scene, tile } from './testkit';
@@ -200,7 +200,7 @@ const cases: Record<MutationId, () => void> = {
   megagoo: () => { expect(engine.groups(scene({ board: { '1,1': tile('... ... ..X'), '2,2': tile('X.. ... ...') }, mutations: ['megagoo'] }))).toHaveLength(1); },
   perpetual: () => {
     const s = scene({ board: ring(4), mutations: ['perpetual'] });
-    expect(act(s, { t: 'pop', at: pip(0, 0, 0) }).state.stage).toMatchObject({ pops: BASE.pops, plays: BASE.plays + REFUND_POP_PLAYS });
+    expect(act(s, { t: 'pop', at: pip(0, 0, 0) }).state.stage).toMatchObject({ pops: BASE.pops, plays: BASE.plays });
   },
   goldengoo: () => { expect(act(scene({ board: ring(3), mutations: ['goldengoo'] }), { t: 'pop', at: pip(0, 0, 0) }).state.crumbs).toBe(Math.floor(27 / M.goldengooPer)); },
 };

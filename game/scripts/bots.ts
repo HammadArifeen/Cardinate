@@ -7,7 +7,7 @@ import { int, pick, rand, type HasRng } from '../src/engine/rng';
 import { fuseTiles, isSpecial, pipCount, rotateTimes } from '../src/engine/tiles';
 
 export type Skill = 'beginner' | 'casual' | 'good';
-/** 'smart' pops mid-stage when it pays; 'mid' always pops at 20+; 'end' saves every pop for the last play. */
+/** 'smart' primes the floor early, then grows one giant; 'mid' primes the floor at 10+ whatever the clock says; 'end' saves every pop for the last play. */
 export type PopStyle = 'smart' | 'mid' | 'end';
 export interface Bot { skill: Skill; pops: PopStyle; rng: HasRng }
 
@@ -81,6 +81,8 @@ function useAbility(s: RunState, b: Bot): Action | null {
   return { t: 'ability', target: t };
 }
 
+/** The good bot primes the floor once, while there is still time to grow. */
+const PRIME_BY = 7;
 export function stageMove(s: RunState, b: Bot): Action[] {
   const st = s.stage, { skill, rng } = b;
   const canPlace = st.plays > 0 && st.board.some((t) => !t);
@@ -110,7 +112,7 @@ export function stageMove(s: RunState, b: Bot): Action[] {
   }
   if (p && b.pops !== 'end') {
     const spare = st.pops > 1 || st.freePop;
-    if (b.pops === 'mid' ? spare && p.size >= 20 : (p.size >= 35 && spare && st.plays >= 3) || (p.size >= 20 && spare && st.plays >= 5) || (p.size >= 20 && st.plays >= 5 && room <= 6)) return [{ t: 'pop', at: p.at }];
+    if (b.pops === 'mid' ? spare && p.size >= 10 : spare && p.size >= 10 && !st.popsUsed && st.plays >= PRIME_BY) return [{ t: 'pop', at: p.at }];
   }
   if (p && room <= 1) return [{ t: 'pop', at: p.at }];
   const ranked = placements(s, true).map((x) => rate(s, x)).sort((x, y) => y.points - x.points);

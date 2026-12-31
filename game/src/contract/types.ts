@@ -65,6 +65,8 @@ export interface StageState {
   cleaner: CleanerState | null;
   bonus: BonusGoal | null;
   freePop: boolean; // boomer
+  /** how slippery the floor is: pops of 10+ add 2 plus their Zings, and it is added to every multiplier until the stage ends */
+  slick: number;
   biggestGoo: number;
   biggestPop: number; // points
   bestPlay: number; // points of a single play
@@ -150,6 +152,7 @@ export type GameEvent =
   | { e: 'tileAdd'; cell: Cell; tile: Tile; why: 'feather' | 'regrowth' | 'setup' }
   | { e: 'tileGone'; cells: Cell[]; why: 'pop' | 'gulp' | 'cleaner' }
   | { e: 'pop'; group: Group; mult: number; tier: number; tierMult: number; points: number; total: number }
+  | { e: 'slick'; slick: number }
   | { e: 'refund'; plays?: number; pops?: number; tosses?: number; why: string }
   | { e: 'crumbs'; amount: number; total: number; at?: PipPos; why: string }
   | { e: 'charge'; charge: number; need: number; ready: boolean }
@@ -181,7 +184,7 @@ export interface PlacePreview {
   mult: number;
   points: number; // first activation only, no cascade
 }
-export interface PopPreview { ok: boolean; group: Group; mult: number; tier: number; tierName: string; tierMult: number; points: number; nextTierAt: number | null; refundsPlay: boolean }
+export interface PopPreview { ok: boolean; group: Group; mult: number; tier: number; tierName: string; tierMult: number; points: number; nextTierAt: number | null; /** how much it will add to `slick` */ slick: number }
 
 export type MutationId =
   | 'topdog' | 'bottomfeeder' | 'lefty' | 'righty' | 'bullseye' | 'extratoss' | 'snackdrawer' | 'choosy' | 'thickskin' | 'stretchy' | 'starter' | 'cornered'

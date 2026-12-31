@@ -34,7 +34,7 @@ export function finished(o: GameOpts = {}): RunState {
     v: 1, mode: o.mode ?? 'run', seed: o.seed ?? `t${++serial}`, rng: 1, nextUid: 1, grime: o.grime ?? 0, deck: [], mutations: [], crumbs: 0,
     stage: {
       mode: o.mode === 'daily' ? 'daily' : 'stage', index: stats.stagesCleared, world: 0, target: 100, score: 0, board: Array(25).fill(null), foam: Array(25).fill(0), hand: [], drawPile: [], discard: [],
-      plays: 0, pops: 0, tosses: 0, playsUsed: 10, popsUsed: 3, cleaner: null, bonus: null, freePop: false, biggestGoo: 0, biggestPop: 0, bestPlay: 0, status: 'failed', revived: o.revived ?? false,
+      plays: 0, pops: 0, tosses: 0, playsUsed: 10, popsUsed: 3, cleaner: null, bonus: null, freePop: false, slick: 0, biggestGoo: 0, biggestPop: 0, bestPlay: 0, status: 'failed', revived: o.revived ?? false,
     },
     grimyNext: false, carry: { tosses: 0, plays: 0 }, ability: { companion: o.companion ?? 'blip', level: 1, charge: 0, need: 30, ready: false },
     phase: { t: 'over', won: o.won ?? false }, stats, x: {},

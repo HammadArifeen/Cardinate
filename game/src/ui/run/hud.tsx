@@ -153,6 +153,7 @@ export function ActionBar() {
   const drops = h.pops <= 4;
   return (
     <footer class="rn-bar">
+      {h.slick > 0 && <button type="button" key={h.slick} class="rn-slick tap" aria-label={`Slippery floor: every multiplier +${h.slick}`} onClick={tap(popSheet)}>Floor <b class="num">x{h.slick + 1}</b></button>}
       <div class={`rn-plays ${few ? 'few' : ''}`} aria-label={`${plural(h.plays, 'play')} left`}><b key={h.plays} class="num">{h.plays}</b><span>{h.plays === 1 ? 'play' : 'plays'}</span></div>
       <button type="button" class={`rn-pops tap ${h.pops ? '' : 'empty'}`} aria-label={`${plural(h.pops, 'pop')} left`} onClick={tap(popSheet)}>
         <span class="rn-drops">{drops ? Array.from({ length: Math.max(3, h.pops) }, (_, i) => <i key={i} class={i < h.pops ? 'on' : ''} />) : <><i class="on" /><b class="num">{h.pops}</b></>}</span>

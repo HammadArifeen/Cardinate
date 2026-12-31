@@ -4,7 +4,7 @@ import type { BonusGoal, Tile } from '../../contract/types';
 import { Icon, MutationIcon, Oozling, TileView } from '../../art';
 import type { IconName } from '../../contract/api';
 import { engine } from '../../engine';
-import { M, REFUND_POP_PLAYS, REFUND_POP_SIZE, TIERS } from '../../engine/balance';
+import { M, SLICK_POP, SLICK_TIER, TIERS } from '../../engine/balance';
 import { meta } from '../../meta';
 import { act, abandonRun, busy, parkRun, phase, run } from '../game';
 import { closeSheet, go, openSheet, skin, world } from '../store';
@@ -24,7 +24,8 @@ export const popSheet = () => openSheet({
   body: () => (
     <div class="col g12">
       <h2>Hold a goo to pop it</h2>
-      <p>Popping washes the goo away for a big score. Bigger goo, bigger bang. {REFUND_POP_SIZE} or more also gives {plural(REFUND_POP_PLAYS, 'play')} back.</p>
+      <p>Popping washes the goo away for a big score. Bigger goo, bigger bang.</p>
+      <p>A pop of {tierAt(TIERS[SLICK_TIER].at)} or more also leaves the floor slippery: +{SLICK_POP} to every multiplier this stage, plus 1 for each Zing in it. Pop one early, then grow a monster.</p>
       <div class="rn-tiers">{TIERS.map((t, i) => <div key={t.name} style={{ '--i': i }}><i /><b class="num">x{t.mult}</b><span>{i ? `${tierAt(t.at)}+` : 'any'}</span></div>)}</div>
       <Btn wide onClick={closeSheet}>Got it</Btn>
     </div>
