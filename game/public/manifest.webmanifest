@@ -1,0 +1,18 @@
+{
+  "id": "./",
+  "name": "Oozle",
+  "short_name": "Oozle",
+  "description": "Join up the goo, grow one enormous wobbling creature, then POP it.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0B6E6E",
+  "theme_color": "#0B6E6E",
+  "categories": ["games", "puzzle"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

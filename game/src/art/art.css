@@ -1,0 +1,43 @@
+.oz-art { display: inline-block; vertical-align: middle; overflow: visible; flex: none; }
+.oz-art, .oz-art * { -webkit-tap-highlight-color: transparent; }
+.oz-ink [fill]:not([fill='none']) { fill: #2a1533; opacity: 1; }
+.oz-ink [stroke]:not([stroke='none']) { stroke: #2a1533; opacity: 1; }
+
+.oz-blink { transform-box: fill-box; transform-origin: 50% 55%; animation: oz-blink 4.6s infinite; }
+.oz-breathe { transform-origin: 100px 188px; animation: oz-breathe 2.8s ease-in-out infinite; }
+.oz-m-happy .oz-breathe { animation: oz-bounce 0.9s cubic-bezier(0.3, 0, 0.4, 1) infinite; }
+.oz-m-ready .oz-breathe { animation: oz-ready 0.62s ease-in-out infinite; }
+.oz-m-sleepy .oz-breathe { animation-duration: 4.4s; }
+.oz-m-sad .oz-breathe { animation-duration: 3.8s; }
+.oz-drip { transform-box: fill-box; transform-origin: 50% 0; animation: oz-drip 2.6s cubic-bezier(0.6, 0, 0.9, 0.5) infinite; }
+.oz-tear { animation: oz-tear 2.2s ease-in infinite; }
+.oz-snore { transform-box: fill-box; transform-origin: center; animation: oz-pulse 4.4s ease-in-out infinite; }
+.oz-pulse { transform-box: fill-box; transform-origin: center; animation: oz-pulse 0.5s ease-in-out infinite; }
+.oz-flick { animation: oz-flick 1.3s steps(1) infinite; }
+.oz-flick2 { animation: oz-flick 1.3s 0.65s steps(1) infinite; }
+.oz-sway { transform-box: fill-box; transform-origin: 50% 100%; animation: oz-sway 2.4s ease-in-out infinite; }
+.oz-sway-body { transform-origin: 104px 184px; animation: oz-sway 1.6s ease-in-out infinite; }
+.oz-spin { transform-box: fill-box; transform-origin: center; animation: oz-spin 3s linear infinite; }
+.oz-bob { animation: oz-bob 3.4s ease-in-out infinite; }
+.oz-pose { transition: transform 0.28s cubic-bezier(0.3, 1.7, 0.5, 1); }
+.oz-rubber { transform-origin: 100px 188px; animation: oz-rubber 1.6s steps(2, jump-none) infinite alternate; }
+.oz-c-angry .oz-rubber { animation: oz-shake 0.24s steps(2) infinite; }
+.oz-c-hurt .oz-rubber { animation: oz-shake 0.12s steps(2) 5; }
+.oz-c-beaten .oz-rubber { animation: none; }
+
+@keyframes oz-blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.06); } }
+@keyframes oz-breathe { 0%, 100% { transform: scale(1, 1); } 50% { transform: scale(1.025, 0.965); } }
+@keyframes oz-bounce { 0%, 100% { transform: scale(1.05, 0.94); } 40% { transform: translateY(-9px) scale(0.96, 1.05); } 75% { transform: scale(1, 1); } }
+@keyframes oz-ready { 0%, 100% { transform: rotate(-1.6deg) scale(1.02, 0.98); } 50% { transform: rotate(1.6deg) scale(0.98, 1.03); } }
+@keyframes oz-drip { 0% { transform: translateY(0) scale(0.2); opacity: 1; } 35% { transform: translateY(0) scale(1); opacity: 1; } 80% { transform: translateY(44px) scale(1); opacity: 1; } 81%, 100% { transform: translateY(44px) scale(1); opacity: 0; } }
+@keyframes oz-tear { 0% { transform: translateY(0); opacity: 0; } 20% { opacity: 1; } 80% { transform: translateY(26px); opacity: 1; } 100% { transform: translateY(30px); opacity: 0; } }
+@keyframes oz-pulse { 0%, 100% { transform: scale(0.86); } 50% { transform: scale(1.12); } }
+@keyframes oz-flick { 0%, 100% { opacity: 1; } 40% { opacity: 0; } 55% { opacity: 1; } 65% { opacity: 0; } 80% { opacity: 1; } }
+@keyframes oz-sway { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+@keyframes oz-spin { to { transform: rotate(360deg); } }
+@keyframes oz-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes oz-rubber { from { transform: rotate(-0.8deg); } to { transform: rotate(0.8deg); } }
+@keyframes oz-shake { 0% { transform: translateX(-3px); } 100% { transform: translateX(3px); } }
+
+.oz-ink *, .reduce-motion .oz-art * { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) { .oz-art * { animation: none !important; transition: none !important; } }

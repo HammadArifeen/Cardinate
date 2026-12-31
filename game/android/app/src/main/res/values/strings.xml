@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Oozle</string>
+    <string name="title_activity_main">Oozle</string>
+    <string name="package_name">com.oozle.game</string>
+    <string name="custom_url_scheme">oozle</string>
+    <!-- Google's public test app id. Replace with your own before release (docs/RELEASE.md). -->
+    <string name="admob_app_id" translatable="false">ca-app-pub-3940256099942544~3347511713</string>
+</resources>

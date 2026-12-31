@@ -1,0 +1,104 @@
+name: Oozle
+
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['game/**', '.github/workflows/oozle.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oozle-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: game
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: game/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oozle-web
+          path: game/dist
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: game/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            game/android/**/*.gradle
+            game/android/gradle/wrapper/gradle-wrapper.properties
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync android
+      - run: ./gradlew assembleDebug --no-daemon --stacktrace
+        working-directory: game/android
+        env:
+          OOZLE_BUILD: ${{ github.run_number }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oozle-android-debug
+          path: game/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: game/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync ios
+      - name: Build for the iOS Simulator
+        working-directory: game/ios/App
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild build \
+            -project App.xcodeproj \
+            -scheme App \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            | grep -vE '^(    |$)'
+      - run: ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/App.app oozle-simulator.zip
+        working-directory: game/ios/App
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oozle-ios-simulator
+          path: game/ios/App/oozle-simulator.zip
+          if-no-files-found: error
