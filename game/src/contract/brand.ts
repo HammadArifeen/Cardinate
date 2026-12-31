@@ -10,10 +10,12 @@ export const BRAND = {
   shareUrl: /^https?:\/\/./.test(given) ? (/(\/|\.html?)$/i.test(given) ? given : `${given}/`) : '',
 };
 
-/** Where shared links lead: the configured address, else the page a web build runs on. '' (native, local files) means share without a link. */
+/** Where shared links lead: the configured address, else the page a web build runs on. '' (native, local files, a preview frame) means share without a link. */
 export const shareBase = (native: boolean): string => {
   if (BRAND.shareUrl || native || typeof location === 'undefined') return BRAND.shareUrl;
-  return /^https?:$/.test(location.protocol) ? location.origin + location.pathname : '';
+  // Inside another site's frame the address is the frame's own, which nobody can open.
+  const framed = typeof window !== 'undefined' && window.parent !== window;
+  return !framed && /^https?:$/.test(location.protocol) ? location.origin + location.pathname : '';
 };
 
 /** The day of Daily Splat #1, as a local 'YYYY-MM-DD'. Engine and meta both count from here. */

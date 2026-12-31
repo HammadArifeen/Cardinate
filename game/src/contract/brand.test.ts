@@ -20,6 +20,9 @@ describe('share address', () => {
       expect(BRAND.shareUrl).toBe('');
       vi.stubGlobal('location', { protocol: 'https:', origin: 'https://host.test', pathname: '/oozle/' });
       expect([shareBase(false), shareBase(true)]).toEqual(['https://host.test/oozle/', '']);
+      vi.stubGlobal('window', { parent: {} });
+      expect(shareBase(false)).toBe('');
+      vi.stubGlobal('window', undefined);
       vi.stubGlobal('location', { protocol: 'file:', origin: 'null', pathname: '/x.html' });
       expect(shareBase(false)).toBe('');
     }
