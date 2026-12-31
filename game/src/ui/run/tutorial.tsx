@@ -110,6 +110,7 @@ export function Tutorial() {
 }
 
 /* ---- one-time hints ---- */
+const SHORT = 700, READ_MS = 4500;
 let last = { seed: '', plays: 0 };
 export function Hints() {
   const [tip, setTip] = useState<Tip | null>(null);
@@ -127,6 +128,12 @@ export function Hints() {
   useEffect(() => { if (targeting.value || s?.stage.status !== 'playing') setTip(null); }, [targeting.value, s?.stage.status]);
   useEffect(() => setTip(null), [s?.seed, s?.stage.index]);
   useGameEvent((ev) => { if (ev.e === 'place' || ev.e === 'rotateHand' || ev.e === 'pop' || ev.e === 'cleared') setTip(null); });
+  // on short screens there is no room beside a cleaner, so the tip covers it only for as long as it takes to read
+  useEffect(() => {
+    if (!tip || !run.peek()?.stage.cleaner || innerHeight > SHORT) return;
+    const id = setTimeout(() => setTip(null), READ_MS);
+    return () => clearTimeout(id);
+  }, [tip]);
   if (!tip) return null;
   return <Coach key={tip.key} class={s?.mode !== 'run' ? 'solo' : ''} mood="happy" onTap={() => setTip(null)}>{tip.text}</Coach>;
 }
