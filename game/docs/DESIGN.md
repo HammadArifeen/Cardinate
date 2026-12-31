@@ -22,15 +22,16 @@ Problems found in the original:
 
 ## 1. Core loop (a STAGE)
 - Board 5×5 cells (cx,cy), cy grows DOWN. Pips are global 15×15 (gx = cx*3+px, gy = cy*3+py).
-- You have **Plays** (base 10), **Pops** (base 3), **Tosses** (base 2). Draw pile = shuffled copy of deck; reshuffle discards when empty.
+- You have **Plays** (base 12), **Pops** (base 3), **Tosses** (base 2). Draw pile = shuffled copy of deck; reshuffle discards when empty.
 - Hand size 3. Tap a hand tile = rotate 90° clockwise (free, unlimited). Drag onto an empty cell = Play.
 - Any two orthogonally adjacent goo pips (within or across tiles) are connected. Diagonals never connect.
 - **Play resolves**: the tile activates → each distinct group touching the tile scores `size × mult`.
   mult = 1 + activated Zings in the group + bonuses. Then specials act (spin/shove/slurp/spill/spark), re-activating tiles at mult+1.
 - **POP** (press-and-hold a group): scores `size × mult × tier`, all its pips are washed off the board; tiles left with no pips vanish.
   Doesn't cost a Play. Tiers by size: <10 PLOP ×2 · 10–19 SPLAT ×3 · 20–34 KERSPLOOSH ×5 · 35–54 KABLOOEY ×8 · 55+ OOZEMAGEDDON ×12.
-  A pop of size ≥20 refunds +1 Play. (constants in `engine/balance.ts`, tune with bots)
-  Tension: grow for the next tier vs. pop now for space / +1 Play / before a cleaner soaks it.
+  **Slick floor:** a pop of size ≥10 adds `2 + Zings in that goo` to EVERY multiplier until the stage ends ("FLOOR xN" tab above the action bar).
+  (constants in `engine/balance.ts`, tuned with `npm run sim`)
+  Tension: pop one goo early to make the floor slick, or keep growing for the next tier — and before a cleaner soaks it. In the sims one early pop beats none by 10–45 %, two early pops lose.
 - Reach the target → stage cleared at once (after the current resolution). Unused plays pay crumbs. Score ≥2× target = "FLOODED!" bonus.
 - Out of plays: player may still use remaining pops/ability. Fail only when plays = 0 and (pops = 0 or no goo) and target not met — or by giving up.
 - If the board is full, no play is possible; pop to make room (counts as fail condition only when no pops remain).
@@ -91,7 +92,7 @@ Motion: squash & stretch on everything goo; anticipation → action → overshoo
 Oozling anatomy: one blob body from the goo material, 1–3 eyes, ONE prop/feature that explains the ability; silhouettes distinguishable at 32 px.
 
 ## 7. Technical
-Vite + TypeScript strict + Preact + @preact/signals; Capacitor 9 for iOS/Android. Board = stacked canvases (2D porcelain below, WebGL2 goo, 2D faces/particles above) with a graceful Canvas2D fallback if WebGL2 is missing.
+Vite + TypeScript strict + Preact + @preact/signals; Capacitor 8 for iOS/Android. Board = stacked canvases (2D porcelain below, WebGL2 goo, 2D faces/particles above) with a graceful Canvas2D fallback if WebGL2 is missing.
 Engine is pure & deterministic (seeded RNG inside the state, JSON-serialisable state, no Date/Math.random/DOM). It returns an ordered event list; the view replays events. UI never computes rules.
 Budget: ≤ 2 MB total bundle, 60 fps on a 2020 mid-range Android, pause RAF when hidden/idle.
 
