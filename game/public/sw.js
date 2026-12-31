@@ -16,7 +16,7 @@ async function crawl(cache) {
     if (url !== ROOT && !/\.(js|css)$/.test(url)) continue;
     const text = await res.text();
     const found = [...text.matchAll(/assets\/[\w.@-]+\.\w+/g)].map((m) => new URL(m[0], ROOT).href);
-    const siblings = [...text.matchAll(/["'(]\.\/([\w.@-]+\.(?:js|css|woff2?|png|svg|webp))["')]/g)].map((m) => new URL(m[1], url).href);
+    const siblings = [...text.matchAll(/["'`(]\.\/([\w.@-]+\.(?:js|css|woff2?|png|svg|webp))["'`)]/g)].map((m) => new URL(m[1], url).href);
     for (const next of [...found, ...(url === ROOT ? [] : siblings)]) if (!seen.has(next)) { seen.add(next); queue.push(next); }
   }
   await Promise.all(EXTRA.map((f) => cache.add(ROOT + f).catch(() => {})));

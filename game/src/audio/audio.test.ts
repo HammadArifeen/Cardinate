@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAudio } from './index';
 import { layerGain } from './music';
 import { above, brightRoot, climb, hz, parseChart, parseChord, parseMelody, parseNote, penta, Slots, voicing } from './notes';
@@ -153,5 +153,53 @@ describe('without WebAudio', () => {
       a.suspend(false);
       a.music(null);
     }).not.toThrow();
+  });
+});
+
+describe('sleeping', () => {
+  class FakeContext {
+    state = 'running'; currentTime = 0; sampleRate = 8000; destination = {};
+    constructor() { made.push(this); }
+    addEventListener() {}
+    async suspend() { this.state = 'suspended'; }
+    async resume() { this.state = 'running'; }
+  }
+  const made: FakeContext[] = [];
+  const param = () => ({ value: 0, automationRate: '', setTargetAtTime() {}, cancelScheduledValues() {}, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} });
+  const node = () => new Proxy({ connect() {}, start() {}, stop() {}, disconnect() {} } as Record<string, unknown>, { get: (t, k) => t[k as string] ?? (t[k as string] = param()), set: (t, k, v) => { t[k as string] = v; return true; } });
+  for (const m of ['Gain', 'WaveShaper', 'DynamicsCompressor', 'Convolver', 'BiquadFilter', 'BufferSource', 'Oscillator', 'PeriodicWave', 'StereoPanner', 'ConstantSource', 'Delay']) Object.assign(FakeContext.prototype, { [`create${m}`]: node });
+  Object.assign(FakeContext.prototype, { createBuffer: (ch: number, n: number) => ({ getChannelData: () => new Float32Array(n), duration: n, numberOfChannels: ch }) });
+  const start = async () => {
+    vi.useFakeTimers(); vi.stubGlobal('AudioContext', FakeContext); vi.stubGlobal('addEventListener', () => {});
+    const a = createAudio();
+    a.unlock();
+    await vi.dynamicImportSettled(); await vi.advanceTimersByTimeAsync(100);
+    return { a, ctx: () => made[made.length - 1] };
+  };
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it('stays asleep while any reason to be quiet is left', async () => {
+    const { a, ctx } = await start();
+    a.suspend(true); await vi.advanceTimersByTimeAsync(100); // the ad opens
+    expect(ctx().state).toBe('suspended');
+    a.suspend(true); a.suspend(false); await vi.advanceTimersByTimeAsync(100); // out to the store page and back
+    expect(ctx().state).toBe('suspended');
+    a.suspend(false); await vi.advanceTimersByTimeAsync(100);
+    expect(ctx().state).toBe('running');
+  });
+  it('lets go of the audio output when both volumes are at zero', async () => {
+    const { a, ctx } = await start();
+    a.setVolumes({ music: 0, sfx: 0 }); await vi.advanceTimersByTimeAsync(100);
+    expect(ctx().state).toBe('suspended');
+    expect(vi.getTimerCount()).toBe(0);
+    a.setVolumes({ music: 0, sfx: 0.5 }); await vi.advanceTimersByTimeAsync(100);
+    expect(ctx().state).toBe('running');
+    expect(vi.getTimerCount()).toBe(1);
+  });
+  it('never opens the audio output for a player who has muted everything', () => {
+    vi.stubGlobal('AudioContext', FakeContext);
+    const n = made.length, a = createAudio();
+    a.setVolumes({ music: 0, sfx: 0 }); a.unlock();
+    expect(made.length).toBe(n);
   });
 });

@@ -5,6 +5,7 @@ import { Icon, Oozling } from '../../art';
 import { OOZLING_COLORS } from '../../art/oozlings';
 import { GRIME_RULES } from '../../engine/balance';
 import { meta } from '../../meta';
+import { GRIME_WIN_PEARLS, grimeBonus } from '../../meta/economy';
 import { audio } from '../../audio';
 import { platform } from '../../platform';
 import { closeSheet, go, openSheet, tap } from '../store';
@@ -52,12 +53,12 @@ function Grime({ value, set, max }: { value: number; set: (n: number) => void; m
     <section class="h-grime">
       <div class="row between g8">
         <button type="button" class="ib" aria-label="Cleaner" disabled={value <= 0} onClick={tap(() => set(value - 1))}><i class="h-minus" /></button>
-        <div class="center grow"><h2>{value ? `Grime ${value}` : 'No grime'}</h2><p>{value ? `Pays ${value * 10}% more globs` : 'The standard mess'}</p></div>
+        <div class="center grow"><h2>{value ? `Grime ${value}` : 'No grime'}</h2><p>{value ? `Pays ${Math.round((grimeBonus(value) - 1) * 100)}% more globs` : 'The standard mess'}</p></div>
         <button type="button" class="ib" aria-label="Grimier" disabled={value >= max} onClick={tap(() => set(value + 1))}><Icon name="plus" size={24} /></button>
       </div>
       {value > 0 ? <p class="h-grime-new"><b>New rule:</b> {GRIME_RULES[value - 1]}</p> : <p class="h-grime-tip">Each level adds one harder rule.</p>}
       {value > 1 && <button type="button" class="h-textbtn" onClick={tap(() => openSheet({ body: () => <Rules n={value} /> }))}>See all {value} rules</button>}
-      {value === max && max < GRIME_RULES.length && value > 0 && <p class="h-grime-tip">Win on Grime {max} to open Grime {max + 1}.</p>}
+      {value > 0 && value >= me().grimeUnlocked && <p class="h-grime-tip">First win here: {GRIME_WIN_PEARLS} pearls{value < GRIME_RULES.length && ` and Grime ${value + 1}`}.</p>}
     </section>
   );
 }

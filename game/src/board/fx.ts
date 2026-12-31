@@ -7,7 +7,7 @@ import { TAU, clamp, outBack, outCubic, rnd } from './util';
 export const enum Bit { Drop, Shard, Spark, Puff, Crumb, Bubble, Ring }
 interface P { on: boolean; kind: Bit; x: number; y: number; vx: number; vy: number; z: number; vz: number; r: number; t: number; life: number; rot: number; vr: number; col: string; dark: string; wait: number; stain: boolean }
 interface Stain { x: number; y: number; r: number; t: number; life: number; rot: number; v: number }
-export interface Float { on: boolean; text: string; x: number; y: number; toX: number; toY: number; size: number; t: number; hold: number; life: number; fill: string; pop: number; held: boolean }
+export interface Float { on: boolean; text: string; x: number; y: number; toX: number; toY: number; size: number; t: number; hold: number; life: number; fill: string; pop: number; held: boolean; /** hurried out of the way of a newer number */ rush: boolean }
 export interface Word { text: string; x: number; y: number; size: number; fill: string; t: number; out: number; sub: string; wild: number; room: number }
 
 const SPLATS: Path2D[] = [];
@@ -98,7 +98,25 @@ export class Fx {
   float(text: string, x: number, y: number, size: number, fill = '#FFFFFF', toX = x, toY = y - 54, life = 0.62, hold = 0.32): Float {
     let f = this.floats.find((q) => !q.on);
     if (!f) this.floats.push((f = {} as Float));
-    return Object.assign(f, { on: true, text, x, y, toX, toY, size, t: 0, hold, life, fill, pop: 0, held: false });
+    return Object.assign(f, { on: true, text, x, y, toX, toY, size, t: 0, hold, life, fill, pop: 0, held: false, rush: false });
+  }
+  /** A new count is starting: numbers still hanging in the air shoot off to the score tube, so two never read as one. */
+  hurry(toX: number, toY: number) {
+    for (const f of this.floats) if (f.on && !f.held && !f.rush) { const [x, y] = Fx.pose(f); Object.assign(f, { x, y, toX, toY, t: 0, hold: 0, life: 0.2, rush: true }); }
+  }
+  /** Moves a new number up or down until it clears the ones already showing. */
+  dodge(f: Float, text: string, top: number) {
+    const wide = (q: Float, s: string) => (Math.max(2, s.length) * q.size * 0.6) / 2;
+    for (let i = 0; i < 4; i++) {
+      const hit = this.floats.find((q) => { if (q === f || !q.on || q.rush) return false; const [x, y] = Fx.pose(q); return Math.abs(x - f.x) < wide(f, text) + wide(q, q.text) && Math.abs(y - f.y) < (f.size + q.size) * 0.5; });
+      if (!hit) return;
+      const y = Fx.pose(hit)[1], step = (f.size + hit.size) * 0.54, up = y - step, dy = (up > top && f.y <= y ? up : y + step) - f.y;
+      f.y += dy; f.toY += dy;
+    }
+  }
+  private static pose(f: Float): [number, number] {
+    const k = f.t <= f.hold ? 0 : clamp((f.t - f.hold) / f.life), e = f.rush ? k * (2 - k) : k * k;
+    return [f.x + (f.toX - f.x) * e, f.y + (f.toY - f.y) * e];
   }
   word(text: string, x: number, y: number, size: number, fill: string, room: number, sub = '', wild = 0): Word {
     const w = { text, x, y, size, fill, room, t: 0, out: -1, sub, wild };
@@ -191,10 +209,10 @@ export class Fx {
   drawFloats(g: G) {
     for (const f of this.floats) {
       if (!f.on) continue;
-      const k = f.t <= f.hold ? 0 : (f.t - f.hold) / f.life, e = k * k, s = f.size * (1 + f.pop * 0.3) * (k > 0 ? 1 - e * 0.45 : outBack(Math.min(1, f.held ? 1 : f.t / 0.12)));
+      const k = f.t <= f.hold ? 0 : (f.t - f.hold) / f.life, e = k * k, [x, y] = Fx.pose(f), s = f.size * (1 + f.pop * 0.3) * (k > 0 ? 1 - e * 0.45 : outBack(Math.min(1, f.held || f.rush ? 1 : f.t / 0.12)));
       if (s < 1) continue;
       g.globalAlpha = k > 0.75 ? (1 - k) * 4 : 1;
-      drawText(g, f.text, f.x + (f.toX - f.x) * e, f.y + (f.toY - f.y) * e, s, f.fill);
+      drawText(g, f.text, x, y, s, f.fill);
       g.globalAlpha = 1;
     }
   }

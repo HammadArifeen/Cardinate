@@ -3,7 +3,7 @@ import type { PlatformApi } from '../contract/api';
 import { track } from './analytics';
 import { canvasBlob, withUrl } from './canvas';
 import { DEEP_LINK_SCHEME } from './config';
-import { guard, sleep } from './guard';
+import { guard } from './guard';
 import { back, launchParams, onLaunchParams, openLink, paused, resumed, setActive } from './lifecycle';
 import * as ads from './native-ads';
 import * as store from './native-iap';
@@ -114,11 +114,27 @@ async function wireApp() {
     App.addListener('backButton', () => { if (!back.claim()) void guard(() => App.minimizeApp(), undefined); }),
   ]);
 }
-async function dropSplash() {
-  await sleep(120); // let the first screen paint underneath
-  const { SplashScreen } = await import('@capacitor/splash-screen');
-  await SplashScreen.hide({ fadeOutDuration: 200 });
+/** The splash stays until the first screen has been painted. The timer in capacitor.config.ts is the safety net. */
+function dropSplash() {
+  const app = document.getElementById('app');
+  const hide = () => requestAnimationFrame(() => requestAnimationFrame(() => void guard(async () => {
+    const { SplashScreen } = await import('@capacitor/splash-screen');
+    await SplashScreen.hide({ fadeOutDuration: 200 });
+  }, undefined)));
+  if (!app || app.firstElementChild) { hide(); return; }
+  const seen = new MutationObserver(() => { if (app.firstElementChild) { seen.disconnect(); hide(); } });
+  seen.observe(app, { childList: true });
 }
+const buy: PlatformApi['iap']['buy'] = async (id) => {
+  const r = await store.buy(id);
+  if (r === 'ok') ads.noBreaks();
+  return r;
+};
+const restore: PlatformApi['iap']['restore'] = async () => {
+  const got = await store.restore();
+  if (got.length) ads.noBreaks();
+  return got;
+};
 
 export const native: PlatformApi = {
   native: true,
@@ -127,9 +143,9 @@ export const native: PlatformApi = {
       guard(wireApp, undefined),
       guard(async () => { haptics = await import('@capacitor/haptics'); await haptics.Haptics.selectionStart(); }, undefined),
     ]);
-    void guard(dropSplash, undefined);
+    dropSplash();
     // Consent dialogs, ad loading and store prices must never hold up the first screen.
-    const services = () => { void store.start(nativeStorage); void ads.start(); };
+    const services = () => { void store.start(nativeStorage); void ads.wake(nativeStorage); };
     services();
     resumed.add(services);
   },
@@ -138,7 +154,7 @@ export const native: PlatformApi = {
   storage: nativeStorage,
   share,
   ads: { rewardedReady: ads.rewardedReady, showRewarded: ads.showRewarded, showInterstitial: ads.showInterstitial },
-  iap: { price: store.price, buy: store.buy, restore: store.restore },
+  iap: { price: store.price, buy, restore },
   notifications,
   launchParams,
   onLaunchParams,
@@ -146,5 +162,8 @@ export const native: PlatformApi = {
   onResume: (cb) => resumed.add(cb),
   onBack: (cb) => back.add(cb),
   openUrl(url) { window.open(url, '_blank', 'noopener'); },
-  track,
+  track(name, props) {
+    if (name === 'run_end') ads.want(); // the first run is over: get the next offer ready while the result shows
+    track(name, props);
+  },
 };

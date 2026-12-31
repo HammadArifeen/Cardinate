@@ -1,11 +1,12 @@
 /** 1080x1350 share card. It has to read as a thumbnail in a group chat: one colour, one number, one messy board. */
 import { h, render, type ComponentType } from 'preact';
 import { INK, WORLDS } from '../../contract/theme';
-import { BRAND } from '../../contract/brand';
+import { BRAND, shareBase } from '../../contract/brand';
 import type { DailyResult } from '../../contract/meta';
 import { GooBlob, Logo } from '../../art';
 import { engine } from '../../engine';
 import { meta } from '../../meta';
+import { buildDareCode } from '../../meta/share';
 import { platform } from '../../platform';
 import { fmt, skin, toast } from '../store';
 
@@ -26,12 +27,23 @@ export interface ShareInfo {
 }
 
 /* ---- best moment of the current run ---- */
-let shot: { canvas: HTMLCanvasElement; points: number; world: number } | null = null;
-export const clearShot = () => { shot = null; };
+export interface Shot { canvas: HTMLCanvasElement; points: number; world: number; /** set when the picture is of a pop */ pop?: { tier: number; size: number } }
+let shot: Shot | null = null;
+let offered = 0;
+export const clearShot = () => { shot = null; offered = 0; };
 export const lastShot = () => shot;
-export function takeShot(snapshot: (size: number) => HTMLCanvasElement, points: number, world: number) {
+export function takeShot(snapshot: (size: number) => HTMLCanvasElement, points: number, world: number, pop?: Shot['pop']) {
   if (shot && shot.points >= points) return;
-  try { shot = { canvas: snapshot(720), points, world }; } catch (e) { console.warn('snapshot failed', e); }
+  try { shot = { canvas: snapshot(720), points, world, pop }; } catch (e) { console.warn('snapshot failed', e); }
+}
+
+/** From KABLOOEY up. */
+const BRAG_TIER = 3;
+/** The pop worth showing off right now: big, and a size bigger than anything already offered this run. */
+export function takeBrag(): Shot | null {
+  if (!shot?.pop || shot.pop.tier < BRAG_TIER || shot.pop.tier <= offered) return null;
+  offered = shot.pop.tier;
+  return shot;
 }
 
 const W = 1080, H = 1350;
@@ -120,7 +132,7 @@ export async function makeShareCard(i: ShareInfo): Promise<HTMLCanvasElement> {
   if (logo) { const lh = Math.min(104, 330 * ratio(logo)), lw = lh / ratio(logo); g.drawImage(logo, 78, H - 112 - lh / 2, lw, lh); }
   else { g.fillStyle = INK; g.textAlign = 'left'; fit(g, BRAND.name, 330, 84); g.fillText(BRAND.name, 84, H - 84); }
   g.fillStyle = INK; g.textAlign = 'right';
-  const ask = i.versus && i.score <= i.versus.score ? 'Avenge me?' : i.kind === 'daily' ? 'Same board. Your go.' : 'Can you beat it?';
+  const ask = i.versus && i.score <= i.versus.score ? 'Avenge me?' : i.seed ? 'Same board. Your go.' : 'Can you beat it?';
   fit(g, ask, 540, 58); g.fillText(ask, W - 84, H - 92);
   return cv;
 }
@@ -139,11 +151,13 @@ function pillShape(g: CanvasRenderingContext2D, x: number, y: number, w: number,
 export async function shareResult(i: ShareInfo): Promise<'shared' | 'copied' | 'cancelled' | 'failed'> {
   const image = await makeShareCard(i).catch((e) => { console.warn('share card failed', e); return undefined; });
   const seed = i.seed ?? i.daily?.date;
-  const url = seed ? meta.dareLink(seed, i.score) : BRAND.shareUrl;
-  const text = i.daily ? meta.shareText(i.daily)
+  const url = seed ? meta.dareLink(seed, i.score) : shareBase(platform.native);
+  let text = i.daily ? meta.shareText(i.daily)
     : i.versus && i.score > i.versus.score ? `I beat your ${fmt(i.versus.score)} with ${fmt(i.score)}. Your go.`
-    : seed ? `${fmt(i.score)} points of pure mess. Same board, your go.` : `I made ${fmt(i.score)} points of pure mess. Make a bigger one.`;
-  const r = await platform.share({ title: BRAND.name, text, url, image });
+    : seed ? `${fmt(i.score)} points of pure mess. Same board, your go.` : i.line ? `${i.line} ${fmt(i.score)} points in one go.` : `I made ${fmt(i.score)} points of pure mess. Make a bigger one.`;
+  // Nowhere to link to (an app without a landing page): the code alone still carries the dare.
+  if (seed && !url) text += `\nDare code: ${buildDareCode(seed, i.score, meta.profile.value.settings.name)}`;
+  const r = await platform.share({ title: BRAND.name, text, url: url || undefined, image });
   if (r === 'copied') toast('Copied. Paste it anywhere', 'check');
   if (r === 'failed') toast('Could not open sharing', 'share');
   platform.track('share', { kind: i.kind, result: r });

@@ -166,7 +166,8 @@ export function menuMove(s: RunState, b: Bot): Action {
 
 export interface RunResult { state: RunState; stages: number; won: boolean; plays: number; popPoints: number }
 
-export function playRun(start: RunState, bot: Bot, stopAfterStage = false): RunResult {
+/** `onStage` sees every stage as it ends. */
+export function playRun(start: RunState, bot: Bot, stopAfterStage = false, onStage?: (s: RunState) => void): RunResult {
   let s = start, popPoints = 0;
   for (let guard = 0; guard < 5000 && s.phase.t !== 'over' && s.phase.t !== 'won'; guard++) {
     const moves = s.phase.t === 'stage' ? (s.stage.status === 'failed' ? [{ t: 'finish' } as Action] : stageMove(s, bot)) : [menuMove(s, bot)];
@@ -174,6 +175,7 @@ export function playRun(start: RunState, bot: Bot, stopAfterStage = false): RunR
       const r = engine.apply(s, a);
       if (r.error) throw new Error(`${bot.skill} ${JSON.stringify(a)}: ${r.error}`);
       for (const e of r.events) if (e.e === 'pop') popPoints += e.points;
+      if (onStage && s.phase.t === 'stage' && s.stage.status === 'playing' && r.state.stage.status !== 'playing') onStage(r.state);
       s = r.state;
     }
     if (stopAfterStage && s.stage.status !== 'playing') break;

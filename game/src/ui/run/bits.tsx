@@ -5,14 +5,17 @@ import type { MutationId, Pip, Rarity, RunState, Tile } from '../../contract/typ
 import type { RewardSpot } from '../../contract/api';
 import { GooBlob, Icon, MutationIcon, TileView } from '../../art';
 import { WORLDS } from '../../contract/theme';
+import { computeLayout } from '../../board/layout';
 import { engine } from '../../engine';
 import { audio } from '../../audio';
 import { platform } from '../../platform';
 import { fmt, skin, tap, theme, toast, world } from '../store';
 import { Count } from '../kit';
+import { noteAd } from '../game';
+import { plural } from './words';
 
 export const STAGES = 12;
-export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export { plural } from './words';
 export const reduced = () => !!document.querySelector('.reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Rewarded video with the game muted around it. */
@@ -21,6 +24,7 @@ export async function watchAd(spot: RewardSpot): Promise<boolean> {
   try {
     const ok = await platform.ads.showRewarded(spot);
     if (!ok) toast('No reward this time', 'ad');
+    else if (spot === 'shopReroll' || spot === 'revive') noteAd();
     return ok;
   } catch { toast('The ad did not load', 'ad'); return false; }
   finally { audio.suspend(false); }
@@ -44,6 +48,15 @@ export const Tv = (p: { tile: Tile; size: number; selected?: boolean; onPip?: (i
 
 /** A blob in the colour the player is right now. */
 export const Me = (p: { size: number; mood: 'idle' | 'happy' | 'sad' | 'wow' }) => <GooBlob {...p} color={skin.value.goo ?? theme.value.goo} />;
+
+/** Where the board put the hand, inside the play screen. `gap` = free pixels between the hand tiles and the bar. */
+export function trayBox() {
+  const host = document.querySelector<HTMLElement>('.rn-host');
+  if (!host) return null;
+  const l = computeLayout(host.clientWidth, host.clientHeight, 1);
+  return { top: host.offsetTop + l.trayY, height: l.trayH, gap: l.h - l.trayY - l.trayH + SHELF };
+}
+const SHELF = 10;
 
 /** Score as goo rising along a glass tube. The digits are drawn twice so they stay legible on both sides of the goo line. */
 export function Tube({ value, max, hurt }: { value: number; max: number; hurt: number }) {

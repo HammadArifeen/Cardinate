@@ -1,10 +1,10 @@
 import type { Cell, CleanerDef, CleanerId, CleanerIntent, Dir, PipPos, RunState } from '../contract/types';
 import { clone } from './clone';
-import { BOARD, CLEANER_PERIOD, FOAM_PLAYS, SPONGE_PIPS } from './balance';
+import { BOARD, CLEANER_PERIOD, FOAM_CELLS, FOAM_PLAYS, GENTLE, SPONGE_PIPS, STAGES_PER_WORLD } from './balance';
 import { emit, freeCells, removeAt, type Ctx } from './ctx';
 import { ALL_DIRS, biggest, cellAt, cellIndex, neighbours, pipCell, pipIndex, step } from './grid';
 import { int, pick, shuffle } from './rng';
-import { gridOf, moveTiles } from './resolve';
+import { gridOf, moveTiles, zingUp } from './resolve';
 import { blankTile, cloneTile, pipCount, rotateTile } from './tiles';
 
 export const CLEANERS: Record<CleanerId, CleanerDef> = {
@@ -16,13 +16,13 @@ export const CLEANERS: Record<CleanerId, CleanerDef> = {
   },
   sponge: {
     id: 'sponge', name: 'Big Soak', title: 'Absolutely Absorbing',
-    text: `Soaks up to ${SPONGE_PIPS} marked pips off your biggest goo.`,
+    text: 'Marks a few pips on your biggest goo, then soaks them up.',
     taunts: ['Ooh, that looks thirsty-making.', 'I hold forty times my weight in grudges.', 'Just a little squeeze.'],
     defeat: 'Full. Too full. Somebody wring me out.',
   },
   spritz: {
     id: 'spritz', name: 'Spritz', title: 'Kills 99.9% of Fun',
-    text: `Foams 2 marked cells. Goo can't connect through foam for ${FOAM_PLAYS} plays.`,
+    text: `Foams the marked cells. Goo can't connect through foam for ${FOAM_PLAYS} plays.`,
     taunts: ['Pssht! Lemon fresh!', 'Leave for three plays, then rinse.', 'Do not get me in your eyes.'],
     defeat: "Nozzle's gone. Tell the 0.1% they won.",
   },
@@ -34,7 +34,7 @@ export const CLEANERS: Record<CleanerId, CleanerDef> = {
   },
   feather: {
     id: 'feather', name: 'Miss Feather', title: 'Dusts First, Asks Never',
-    text: 'After each play she drops a blank tile on the marked cell. Fill it first to stop her.',
+    text: 'Drops a blank tile on the marked cell. Fill it first and she misses.',
     taunts: ['A place for everything, dear.', 'Is that a smudge? On MY shelf?', "I've alphabetised your mess."],
     defeat: 'Achoo! Oh, the indignity.',
   },
@@ -71,6 +71,9 @@ const besideTiles = (s: RunState): number[] => {
   const near = free.filter((i) => neighbours(i).some((n) => s.stage.board[n]));
   return near.length ? near : free;
 };
+const inFirstWorld = (s: RunState): boolean => s.mode === 'run' && s.stage.index < STAGES_PER_WORLD;
+const spongePips = (s: RunState): number => (inFirstWorld(s) ? GENTLE.spongePips : SPONGE_PIPS);
+const foamCells = (s: RunState): number => (inFirstWorld(s) ? GENTLE.foamCells : FOAM_CELLS);
 const lineCells = (it: CleanerIntent): number[] =>
   Array.from({ length: BOARD }, (_, k) => (it.row !== undefined ? it.row * BOARD + k : k * BOARD + it.col!));
 
@@ -88,9 +91,9 @@ function plan(s: RunState, power: CleanerId, inPlays: number): CleanerIntent {
       const goo = biggest(gridOf(s).groups());
       if (!goo) return { power, inPlays, pips: [] };
       const around = gridOf(s).groupAt(pick(s, goo.pips))!;
-      return { power, inPlays, pips: around.pips.slice(0, SPONGE_PIPS).map(({ gx, gy }): PipPos => ({ gx, gy })) };
+      return { power, inPlays, pips: around.pips.slice(0, spongePips(s)).map(({ gx, gy }): PipPos => ({ gx, gy })) };
     }
-    case 'spritz': return { power, inPlays, cells: cells(unfoamed(s), 2) };
+    case 'spritz': return { power, inPlays, cells: cells(unfoamed(s), foamCells(s)) };
     case 'tumbles': return { power, inPlays, cells: cells(gooTiles(s), 2) };
     case 'feather': return { power, inPlays, cells: cells(besideTiles(s), 1) };
     case 'hoover': return { power, inPlays, ...(s.stage.hand.length ? { handUid: pick(s, s.stage.hand).uid } : {}) };
@@ -105,9 +108,9 @@ export function intentValid(s: RunState, it: CleanerIntent): boolean {
     case 'squeegee': return lineCells(it).some((i) => s.stage.board[i]) || !occupied(s).length;
     case 'sponge': {
       const most = biggest(gridOf(s).groups())?.size ?? 0;
-      return (it.pips!.length === SPONGE_PIPS || it.pips!.length === most) && it.pips!.every((p) => s.stage.board[pipCell(p)]?.pips[pipIndex(p)]);
+      return (it.pips!.length === spongePips(s) || it.pips!.length === most) && it.pips!.every((p) => s.stage.board[pipCell(p)]?.pips[pipIndex(p)]);
     }
-    case 'spritz': return all(unfoamed(s), 2);
+    case 'spritz': return all(unfoamed(s), foamCells(s));
     case 'tumbles': return all(gooTiles(s), 2);
     case 'feather': return all(freeCells(s.stage), 1);
     case 'hoover': return s.stage.hand.some((t) => t.uid === it.handUid);
@@ -130,10 +133,14 @@ export function announce(c: Ctx): void {
 }
 const emitIntent = (c: Ctx): void => emit(c, { e: 'cleanerIntent', intent: clone(c.s.stage.cleaner!.intent) });
 
-/** Re-mark if the target has gone. Called whenever the board or hand may have changed outside the cleaner's move. */
+/** Re-mark if the target has gone. Called whenever the board or hand may have changed outside the cleaner's move. Filling Miss Feather's cell uses up her turn. */
 export function refreshIntent(c: Ctx): void {
   const cl = c.s.stage.cleaner;
   if (!cl?.intent || intentValid(c.s, cl.intent)) return;
+  if (cl.intent.power === 'feather') {
+    announce(c);
+    return;
+  }
   cl.intent = plan(c.s, cl.intent.power, cl.intent.inPlays);
   emitIntent(c);
 }
@@ -144,7 +151,7 @@ function strike(c: Ctx, it: CleanerIntent): void {
   switch (it.power) {
     case 'squeegee': {
       const from = lineCells(it).filter((i) => board[i]);
-      moveTiles(c, from.map((i) => ({ from: i, to: step(i, it.dir!) })), 'cleaner');
+      for (const uid of moveTiles(c, from.map((i) => ({ from: i, to: step(i, it.dir!) })), 'cleaner')) zingUp(c, uid, 'pusher');
       break;
     }
     case 'sponge': {
@@ -170,6 +177,7 @@ function strike(c: Ctx, it: CleanerIntent): void {
         if (!board[i]) continue;
         board[i] = rotateTile(board[i]!, true);
         emit(c, { e: 'spin', cell, cw: true, tile: cloneTile(board[i]!), why: 'cleaner' });
+        zingUp(c, board[i]!.uid, 'roller');
       }
       break;
     case 'feather':

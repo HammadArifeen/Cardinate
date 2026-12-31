@@ -23,4 +23,11 @@ export const SKINS: readonly GooSkin[] = [
   { id: 'galaxy', name: 'Deep Space', pattern: 'galaxy', goo: '#5A35D6', gooDark: '#2A1280', gooLight: '#C09BFF', accent: '#FFFFFF' },
   { id: 'rainbow', name: 'Oil Slick', pattern: 'rainbow', goo: '#D13DFF', gooDark: '#6A1296', gooLight: '#FFE1FF', accent: '#2CE6FF' },
   { id: 'gold', name: 'Rose Gold', pattern: 'gold', goo: '#D9806F', gooDark: '#8C3B30', gooLight: '#FFE0D4', accent: '#FFFFFF' },
+  // Splat Pass seasons 2 and 3
+  { id: 'toothpaste', name: 'Toothpaste', pattern: 'candy', goo: '#2FA8E0', gooDark: '#0F6797', gooLight: '#C9EEFF', accent: '#FFFFFF' },
+  { id: 'squid', name: 'Squid Ink', pattern: 'swamp', goo: '#5468A6', gooDark: '#2A3768', gooLight: '#C3D0F7', accent: '#2A3768' },
+  { id: 'oyster', name: 'Mother of Pearl', pattern: 'gold', goo: '#C39CC8', gooDark: '#774C80', gooLight: '#FFF3FF', accent: '#FFFFFF' },
+  { id: 'mustard', name: 'Wholegrain', pattern: 'galaxy', goo: '#A08F1C', gooDark: '#5E530A', gooLight: '#EFE59A', accent: '#FBF6D2' },
+  { id: 'beetle', name: 'Beetle Back', pattern: 'gold', goo: '#17936B', gooDark: '#07503A', gooLight: '#9DF2CF', accent: '#FFFFFF' },
+  { id: 'velvet', name: 'Crushed Velvet', pattern: 'ghost', goo: '#A81E60', gooDark: '#600A32', gooLight: '#F7A8CC', accent: '#FFFFFF' },
 ];

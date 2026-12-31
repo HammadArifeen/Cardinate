@@ -5,16 +5,19 @@ import type { Feature, Reward } from '../../contract/meta';
 import type { CompanionId, RunConfig, RunState } from '../../contract/types';
 import type { IconName } from '../../contract/api';
 import { SKINS } from '../../contract/theme';
-import { BRAND } from '../../contract/brand';
 import { GooBlob, Icon, Oozling } from '../../art';
 import { engine } from '../../engine';
-import { meta } from '../../meta';
+import { findDare, meta } from '../../meta';
+import { DUPLICATE_SKIN_PEARLS } from '../../meta/economy';
+import { MAX_NAME, cleanName } from '../../meta/share';
 import { audio } from '../../audio';
-import { platform } from '../../platform';
+import { platform, sells } from '../../platform';
 import { closeSheet, fmt, go, openSheet, tap, toast } from '../store';
 import { Btn, Count } from '../kit';
 import { reduced } from '../run/bits';
-import { savedRun, startRun, type Dare } from '../game';
+import { lastShot, shareResult } from '../run/shareCard';
+import { receiveDare } from '../boot';
+import { savedRun, startRun, summary, type Dare } from '../game';
 
 export const me = () => meta.profile.value;
 export const companion = (id: CompanionId) => engine.companions[id];
@@ -49,6 +52,8 @@ export function rewardText(r: Reward) {
     case 'companion': return companion(r.id).name;
   }
 }
+/** What the player will really get: a skin they own already is paid in pearls. */
+export const really = (r: Reward): Reward => (r.kind === 'skin' && me().skins.includes(r.id) ? { kind: 'pearls', n: DUPLICATE_SKIN_PEARLS } : r);
 export const rewardIcon = (r: Reward): IconName => ({ globs: 'glob', pearls: 'pearl', xp: 'star', freeze: 'freeze', skin: 'brush', companion: 'heart' } as const)[r.kind];
 export function RewardArt({ r, size = 40 }: { r: Reward; size?: number }) {
   if (r.kind === 'skin') return <GooBlob size={size} color={skinOf(r.id).goo} mood="happy" />;
@@ -64,7 +69,7 @@ export function Wallet({ shop = true }: { shop?: boolean }) {
   return (
     <div class="row g8 h-wallet">
       <span class="pill" data-wallet="globs" aria-label={`${p.globs} globs`}><Icon name="glob" size={22} /><Count value={p.globs} ms={700} /></span>
-      {(p.pearls > 0 || open('skins')) && (shop && open('skins')
+      {(p.pearls > 0 || open('skins')) && (shop && sells && open('skins')
         ? <button type="button" class="pill tap h-pearl" data-wallet="pearls" aria-label={`${p.pearls} pearls. Open the shop`} onClick={tap(() => go('skins', 'shop'))}>{pearl}<b><Icon name="plus" size={14} /></b></button>
         : <span class="pill" data-wallet="pearls" aria-label={`${p.pearls} pearls`}>{pearl}</span>)}
     </div>
@@ -124,12 +129,12 @@ function RewardCard({ r }: { r: Reward }) {
   );
 }
 /** Reward shown on quests and the pass: waiting, ready to take, taken, or behind something. */
-export function RewardClaim({ r, state, onClaim, size = 44 }: { r: Reward; state: 'wait' | 'ready' | 'done' | 'locked'; onClaim: () => Reward | null; size?: number }) {
-  const ref = useRef<HTMLButtonElement>(null);
+export function RewardClaim({ r: listed, state, onClaim, size = 44 }: { r: Reward; state: 'wait' | 'ready' | 'done' | 'locked'; onClaim: () => Reward | null; size?: number }) {
+  const ref = useRef<HTMLButtonElement>(null), r = state === 'done' ? listed : really(listed), swapped = r !== listed;
   const take = () => { const got = onClaim(); if (got) celebrate(got, ref.current); else audio.ui('deny'); };
   const n = 'n' in r && r.n > 1 ? r.n : null;
   return (
-    <button ref={ref} type="button" class={`h-claim ${state}`} disabled={state !== 'ready'} onClick={tap(take)} aria-label={`${rewardText(r)}. ${{ wait: 'Not earned yet', ready: 'Take it', done: 'Taken', locked: 'Needs the premium track' }[state]}`}>
+    <button ref={ref} type="button" class={`h-claim ${state}`} disabled={state !== 'ready'} onClick={tap(take)} aria-label={`${rewardText(r)}${swapped ? `, because you own ${rewardText(listed)}` : ''}. ${{ wait: 'Not earned yet', ready: 'Take it', done: 'Taken', locked: 'Needs the premium track' }[state]}`}>
       <RewardArt r={r} size={size} />
       {n && <span class="num">{n}</span>}
       {state === 'done' && <b class="h-claim-mark"><Icon name="check" size={16} /></b>}
@@ -157,13 +162,13 @@ function NameForm({ onDone, why }: { onDone: (n: string) => void; why: string })
   const [v, set] = useState(me().settings.name);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => { ref.current?.focus(); }, []);
-  const name = v.trim();
+  const name = cleanName(v);
   const save = () => { if (!name) return; closeSheet(); meta.setSettings({ name }); onDone(name); };
   return (
     <form class="col g12 h-ask" onSubmit={(e) => { e.preventDefault(); save(); }}>
       <h2>What do they call you?</h2>
       <p>{why}</p>
-      <input ref={ref} class="h-input" value={v} maxLength={14} placeholder="Your name" aria-label="Your name" autocomplete="nickname" autocapitalize="words" enterkeyhint="done" onInput={(e) => set(e.currentTarget.value.replace(/[<>.&?#]/g, ''))} />
+      <input ref={ref} class="h-input" value={v} maxLength={MAX_NAME * 5} placeholder="Your name" aria-label="Your name" autocomplete="nickname" autocapitalize="words" enterkeyhint="done" onInput={(e) => set(e.currentTarget.value)} />
       <Btn wide disabled={!name} onClick={save}>{name ? `I am ${name}` : 'Type a name first'}</Btn>
     </form>
   );
@@ -173,19 +178,36 @@ export function withName(cb: (name: string) => void) {
   const n = me().settings.name.trim();
   if (n) cb(n); else askName('It goes on the dare, so your friend knows who to blame.', cb);
 }
+/** Sends the board with its picture. Right after playing it, the picture shows the friend the real mess. */
 export function dareFriend(seed: string, score: number) {
-  withName((name) => {
-    void platform.share({ title: `${BRAND.name}: a dare from ${name}`, text: `${name} made a mess worth ${fmt(score)}. Same tiles, same board. Beat it.`, url: meta.dareLink(seed, score) }).then((r) => {
-      if (r === 'copied') toast('Dare copied. Paste it to a friend', 'dare');
-      if (r === 'failed') toast('Could not open sharing', 'share');
-      platform.track('dare_sent', { result: r });
-    });
+  withName(() => {
+    const now = summary.value, shot = now?.run.seed === seed ? lastShot() : null;
+    void shareResult({ kind: 'dare', score, seed, versus: now?.run.seed === seed ? now.dare : null, board: shot?.canvas, world: shot?.world });
   });
 }
+/** The other end of a dare without a link: paste the message, or just the code. */
+function CodeForm() {
+  const [v, set] = useState(''), [no, setNo] = useState(false), ref = useRef<HTMLInputElement>(null);
+  useEffect(() => { ref.current?.focus(); }, []);
+  const go = async () => {
+    const d = findDare(v);
+    if (d) { closeSheet(); if (await receiveDare(d)) return; toast('That dare is for another day', 'calendar'); return; }
+    setNo(true); audio.ui('deny'); platform.haptic('warning');
+  };
+  return (
+    <form class="col g12 h-ask" onSubmit={(e) => { e.preventDefault(); void go(); }}>
+      <h2>Got a dare?</h2>
+      <p>{no ? 'No dare in there. Copy the whole message and try again.' : 'Paste the message your friend sent.'}</p>
+      <input ref={ref} class="h-input code" value={v} placeholder="Paste it here" aria-label="Dare message or code" autocomplete="off" autocapitalize="off" spellcheck={false} enterkeyhint="go" onInput={(e) => { set(e.currentTarget.value); setNo(false); }} />
+      <Btn wide disabled={!v.trim()} onClick={() => void go()}>Take the dare</Btn>
+    </form>
+  );
+}
+export const enterDare = () => openSheet({ body: () => <CodeForm /> });
 
 /* ---------- starting things ---------- */
 export const newSeed = () => Array.from(crypto.getRandomValues(new Uint32Array(2)), (n) => n.toString(36)).join('');
-export const savedLabel = (s: RunState) => (s.mode === 'run' ? `stage ${s.stage.index + 1}` : s.mode === 'daily' ? "today's splat" : s.mode === 'dare' ? 'the dare' : 'practice');
+export const savedLabel = (s: RunState) => (s.mode === 'run' ? `stage ${s.stage.index + (s.stage.status === 'cleared' && s.phase.t !== 'won' ? 2 : 1)}` : s.mode === 'daily' ? (s.seed === meta.today() ? "today's splat" : 'an older splat') : s.mode === 'dare' ? 'the dare' : 'practice');
 const scoreOf = (s: RunState) => Math.max(s.stats.score, s.stage.score);
 export const savedNote = (s: RunState) => (scoreOf(s) ? `${fmt(scoreOf(s))} points so far` : 'Barely a stain so far');
 /** Starts a run, but never throws away a saved one without asking. */

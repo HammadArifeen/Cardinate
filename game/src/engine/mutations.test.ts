@@ -64,22 +64,24 @@ const cases: Record<MutationId, () => void> = {
   },
   thickskin: () => { expect(engine.stageTarget(5, 0, 2)).toBeLessThan(TARGETS[5] * 0.87); expect(engine.stageTarget(5, 0, 2)).toBeGreaterThan(TARGETS[5] * 0.82); },
   lucky: () => {
-    const pips = (id: MutationId | null) => {
+    const pips = (id: MutationId | null, index = 0) => {
       let n = 0;
-      for (let i = 0; i < 150; i++) {
+      for (let i = 0; i < 900; i++) {
         const s = newRun(`lucky${i}`);
         if (id) s.mutations = [{ id, n: 3 }];
         s.stage.target = 1;
+        s.stage.index = index;
         const p = act(s, { t: 'place', hand: 0, cell: { cx: 2, cy: 2 } }).state.phase;
         if (p.t === 'draft') n += p.options.flatMap((t) => t.pips).filter(Boolean).length;
       }
       return n;
     };
     expect(pips('lucky')).toBeGreaterThan(pips(null) * 1.1);
+    expect(pips('lucky', 14)).toBeGreaterThan(pips(null, 14) * 1.1); // still worth having in endless
   },
   stretchy: () => {
     const loop = (mutations: MutationId[]) => find(centre({ board: { '3,2': tile('... ... ...', 'spark', [3]) }, hand: [tile('... ... ...', 'spark', [1])], mutations }).events, 'activate').length;
-    expect(loop(['stretchy'])).toBe(loop([]) + 40);
+    expect(loop(['stretchy'])).toBe(loop([]) + 2); // one more for each of the two
   },
   starter: () => {
     const s = scene({ hand: [GOO, GOO], mutations: ['starter'] });

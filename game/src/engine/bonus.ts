@@ -22,15 +22,18 @@ const KINDS = Object.keys(WEIGHT) as BonusKind[];
 /** Pick the optional goal for a non-boss stage; `tier` 0..2 is the world. Ducks land on the board as tiles. */
 export function rollBonus(c: Ctx, tier: number): void {
   const { s } = c;
-  const kind = weighted(s, KINDS, (k) => WEIGHT[k]);
+  const zings = 2 + tier;
+  const canZing = s.deck.reduce((n, t) => n + t.pips.filter((p) => p === 2).length, 0) >= zings;
+  const canTouch = s.mode !== 'run' || s.stage.index > 0; // on the first floor hardly any tile can reach three pips at once
+  const kind = weighted(s, KINDS, (k) => ((k === 'zings' && !canZing) || (k === 'touch' && !canTouch) ? 0 : WEIGHT[k]));
   const need = {
-    touch: pick(s, [4, 5]) + (tier > 1 ? 1 : 0),
+    touch: tier === 1 ? pick(s, [3, 4]) : tier ? 4 : 3,
     size: 20 + tier * 5,
     popchain: 2,
     ducks: 1,
     playsleft: pick(s, [2, 3]),
     bigpop: 20 + tier * 5,
-    zings: 2 + tier,
+    zings,
   }[kind];
   const reward = weighted<BonusGoal['reward']>(s, [{ crumbs: CRUMBS.bonus }, { tosses: 1 }, { plays: 1 }], (r) => (r.crumbs ? 60 : 20));
   s.stage.bonus = { kind, need, have: 0, done: false, text: TEXT[kind](need), reward };

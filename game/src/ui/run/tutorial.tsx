@@ -1,4 +1,5 @@
 /** Blip teaches: five beats for the first stage, then one-time hints when something new turns up. */
+import { signal } from '@preact/signals';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import type { Cell, PipPos, RunState } from '../../contract/types';
@@ -8,8 +9,11 @@ import { TUTORIAL_CELLS, engine } from '../../engine';
 import { meta } from '../../meta';
 import { platform } from '../../platform';
 import { busy, getBoard, phase, run, targeting } from '../game';
-import { sheet, tap } from '../store';
-import { Bubble, turned } from './bits';
+import { fmt, sheet, tap } from '../store';
+import { Btn } from '../kit';
+import { TIP_GAP, lastChance, nextTip, type Tip } from './advice';
+import { Bubble, trayBox, turned } from './bits';
+import { giveUpSheet } from './sheets';
 import { useGameEvent } from './events';
 
 export const isTutorial = (s: RunState | null) => !!s && s.mode === 'run' && s.stage.index === 0 && !meta.profile.value.tutorialDone;
@@ -21,16 +25,19 @@ export function endTutorial(skipped: boolean) {
   getBoard()?.hint(null);
 }
 
-export function Coach({ children, onTap, mood = 'idle', extra }: { children: ComponentChildren; onTap?: () => void; mood?: 'idle' | 'happy' | 'ready'; extra?: ComponentChildren }) {
+/** True while a finger is on the board: whatever Blip is saying gets out of the way. */
+export const handling = signal(false);
+
+export function Coach({ children, onTap, mood = 'idle', extra, class: c = '' }: { children: ComponentChildren; onTap?: () => void; mood?: 'idle' | 'happy' | 'ready'; extra?: ComponentChildren; class?: string }) {
   return (
-    <div class="rn-coach">
+    <div class={`rn-coach ${c} ${handling.value ? 'away' : ''}`}>
       <Bubble art={<Oozling id="blip" size={62} mood={mood} />} onClick={onTap && tap(onTap)}>{children}</Bubble>
       {extra}
     </div>
   );
 }
 
-type Beat = 'drag' | 'join' | 'turn' | 'grow' | 'pop' | 'done';
+type Beat = 'goal' | 'drag' | 'join' | 'turn' | 'grow' | 'pop' | 'done';
 type Hint = Parameters<BoardApi['hint']>[0];
 interface Spot { hand: number; cell: Cell; size: number; links: number }
 
@@ -54,26 +61,30 @@ function bigGoo(s: RunState): { at: PipPos; size: number } | null {
   return { at: { gx: at.gx, gy: at.gy }, size: g.size };
 }
 
-const SAY: Record<Beat, string> = {
-  drag: 'Drag this onto the floor.',
-  join: 'Goo that touches joins up. Put this next to it.',
-  grow: 'See? One goo now. Make it bigger.',
-  turn: 'Tap this tile to turn it. Free, any time.',
-  pop: 'That is a big one. Hold your finger on it to pop it!',
-  done: 'Lovely mess. Fill the tube up top to clear the room.',
+const SAY: Record<Beat, (s: RunState) => string> = {
+  goal: (s) => `Fill this to ${s.stage.target} to clear the room.`,
+  drag: () => 'Drag this onto the floor.',
+  join: () => 'Put this next to it. Goo that touches joins up.',
+  grow: () => 'See? One goo now. Make it bigger.',
+  turn: () => 'Tap this tile to turn it. Free, any time.',
+  pop: () => 'That is a big one. Hold it to pop it!',
+  done: (s) => (s.stage.score >= s.stage.target ? 'KER-SPLAT! Popping pays the most.' : 'Lovely mess. Now fill the tube up top.'),
 };
+const GOAL_MS = 2800;
 export function Tutorial() {
-  const [beat, setBeat] = useState<Beat>(() => { const s = run.peek(); return !s || !s.stage.playsUsed ? 'drag' : s.stage.popsUsed ? 'done' : 'grow'; });
+  const [beat, setBeat] = useState<Beat>(() => { const s = run.peek(); return !s || !s.stage.playsUsed ? 'goal' : s.stage.popsUsed ? 'done' : 'grow'; });
+  const [told, setTold] = useState(beat !== 'goal');
   const s = run.value, idle = !busy.value && !!s && phase.value.t === 'stage' && !sheet.value && !targeting.value;
   const turnedOnce = useRef(false);
 
   useGameEvent((ev) => {
     if (ev.e === 'rotateHand') { turnedOnce.current = true; meta.markSeen('tip.turn'); }
-    if (ev.e === 'pop') { setBeat('done'); }
+    if (ev.e === 'place') setTold(true);
+    if (ev.e === 'pop') setBeat('done');
     if (ev.e === 'cleared') endTutorial(false);
   });
   useEffect(() => {
-    if (!s || !idle || beat === 'done') return;
+    if (!s || !idle || !told || beat === 'done' || s.stage.popsUsed > 0) return;
     const used = s.stage.playsUsed, goo = bigGoo(s);
     let next: Beat = beat;
     const lop = s.stage.hand.findIndex((t) => { const r = turned(t, 1); return r.pips.join() !== t.pips.join() || (r.dirs[0] !== t.dirs[0]); });
@@ -89,43 +100,48 @@ export function Tutorial() {
     const h: Hint = next === 'pop' && goo ? { kind: 'hold', at: goo.at } : spot ? (next === 'turn' ? { kind: 'tap', hand: spot.hand } : { kind: 'drag', hand: spot.hand, cell: (spot as Spot).cell }) : null;
     getBoard()?.hint(h);
     return () => getBoard()?.hint(null);
-  }, [s, idle]);
+  }, [s, idle, told]);
+  useEffect(() => { if (told) return; const id = setTimeout(() => setTold(true), GOAL_MS); return () => clearTimeout(id); }, [told]);
   useEffect(() => { if (beat !== 'done') return; const id = setTimeout(() => endTutorial(false), 5200); return () => clearTimeout(id); }, [beat]);
 
-  return <Coach key={beat} mood={beat === 'done' ? 'happy' : 'idle'} onTap={beat === 'done' ? () => endTutorial(false) : undefined} extra={beat !== 'done' && <button type="button" class="rn-skip" onClick={tap(() => endTutorial(true))}>Skip</button>}>{SAY[beat]}</Coach>;
+  if (!s) return null;
+  const skip = <button type="button" class="rn-skip" onClick={tap(() => endTutorial(true))}>Skip</button>;
+  return <Coach key={beat} class={beat === 'goal' ? 'goal' : ''} mood={beat === 'done' ? 'happy' : 'idle'} onTap={beat === 'done' ? () => endTutorial(false) : beat === 'goal' ? () => setTold(true) : undefined} extra={beat !== 'done' && skip}>{SAY[beat](s)}</Coach>;
 }
 
 /* ---- one-time hints ---- */
-interface Tip { key: string; when: (s: RunState) => boolean; text: (s: RunState) => string }
-const hasPip = (s: RunState, p: number) => s.stage.hand.some((t) => t.pips.includes(p as 1));
-const special = (s: RunState) => s.stage.hand.find((t) => t.kind !== 'plain');
-const full = (s: RunState) => s.stage.board.every(Boolean);
-const TIPS: Tip[] = [
-  { key: 'full', when: (s) => full(s) && s.stage.pops > 0, text: () => 'No room left. Hold a goo to pop it and make space.' },
-  { key: 'dry', when: (s) => s.stage.plays === 0 && s.stage.pops > 0, text: () => 'Out of plays, but you can still pop what is there.' },
-  { key: 'slick', when: (s) => s.stage.slick > 0 && s.stage.index > 0, text: (s) => `Slippery floor! Everything scores x${s.stage.slick + 1} until the stage ends. Now grow a big one.` },
-  { key: 'prime', when: (s) => s.stage.index >= 1 && s.stage.popsUsed === 0 && s.stage.biggestGoo >= 10 && s.stage.plays >= 6, text: () => 'Pop a goo of 10 early and the floor gets slippery: more points for the rest of the stage.' },
-  { key: 'turn', when: (s) => s.stage.index === 1 && !s.stage.cleaner && s.stage.playsUsed === 0, text: () => 'Tap a tile to turn it before you drop it.' },
-  { key: 'boss', when: (s) => !!s.stage.cleaner?.intent, text: () => 'Yellow stripes show what the cleaner does next. Work around them.' },
-  { key: 'ability', when: (s) => s.ability.ready, text: (s) => `${engine.companions[s.ability.companion].name} is charged up. Tap it, bottom right.` },
-  { key: 'fizz', when: (s) => hasPip(s, 3), text: () => 'Black pips fizz. Score one twice and it blows its tile up for points.' },
-  { key: 'zing', when: (s) => hasPip(s, 2), text: () => 'The white star is a Zing. Its goo scores one more times over.' },
-  { key: 'special', when: (s) => !!special(s), text: (s) => { const i = engine.tileInfo(special(s)!); return `${i.name}: ${i.text}`; } },
-  { key: 'toss', when: (s) => s.stage.index >= 1 && s.stage.tosses > 0 && s.stage.playsUsed >= 2, text: () => 'Bad hand? The bin swaps all of it.' },
-];
+let last = { seed: '', plays: 0 };
 export function Hints() {
-  const [tip, setTip] = useState<{ key: string; text: string } | null>(null);
+  const [tip, setTip] = useState<Tip | null>(null);
   const s = run.value, idle = !busy.value && phase.value.t === 'stage' && !sheet.value && !targeting.value && s?.stage.status === 'playing';
   useEffect(() => {
-    if (!s || !idle || tip) return;
-    const seen = meta.profile.peek().seenHints;
-    const t = TIPS.find((x) => !seen.includes(`tip.${x.key}`) && x.when(s));
+    if (!s || !idle || tip || lastChance(s)) return;
+    const p = meta.profile.peek(), since = last.seed === s.seed ? s.stats.plays - last.plays : TIP_GAP;
+    const t = nextTip(s, p.seenHints, since, !p.tutorialDone);
     if (!t) return;
-    const id = setTimeout(() => { if (meta.markSeen(`tip.${t.key}`)) setTip({ key: t.key, text: t.text(s) }); }, t.key === 'boss' && s.stage.playsUsed === 0 ? 5600 : 700);
+    // let the banner or the boss finish their entrance first
+    const wait = s.stage.playsUsed > 0 ? 700 : s.stage.mode === 'boss' ? 5600 : s.stage.bonus ? 3400 : 2100;
+    const id = setTimeout(() => { if (!handling.peek() && meta.markSeen(`tip.${t.key}`)) { last = { seed: s.seed, plays: s.stats.plays }; setTip(t); } }, wait);
     return () => clearTimeout(id);
   }, [s, idle, tip]);
   useEffect(() => { if (targeting.value || s?.stage.status !== 'playing') setTip(null); }, [targeting.value, s?.stage.status]);
+  useEffect(() => setTip(null), [s?.seed, s?.stage.index]);
   useGameEvent((ev) => { if (ev.e === 'place' || ev.e === 'rotateHand' || ev.e === 'pop' || ev.e === 'cleared') setTip(null); });
   if (!tip) return null;
-  return <Coach key={tip.key} mood="happy" onTap={() => setTip(null)}>{tip.text}</Coach>;
+  return <Coach key={tip.key} class={s?.mode !== 'run' ? 'solo' : ''} mood="happy" onTap={() => setTip(null)}>{tip.text}</Coach>;
+}
+
+/* ---- out of plays ---- */
+/** Lies over the hand, which is no use to anyone by then. Stays until something changes. */
+export function LastChance() {
+  const s = run.value, idle = !busy.value && phase.value.t === 'stage' && !targeting.value;
+  const c = s && idle ? lastChance(s) : null;
+  if (!s || !c) return null;
+  const tray = trayBox();
+  return (
+    <div class="rn-last" role="status" style={tray ? { top: `${tray.top}px`, minHeight: `${tray.height}px` } : undefined}>
+      <div class="grow"><b class="d">{c.title}{c.left > 0 && <span>{fmt(c.left)} to go</span>}</b><p>{c.text}</p></div>
+      <Btn kind="tile" size="sm" class="rn-soft" onClick={giveUpSheet}>{s.mode === 'run' ? 'Give up' : 'Finish'}</Btn>
+    </div>
+  );
 }

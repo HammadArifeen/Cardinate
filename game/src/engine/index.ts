@@ -1,5 +1,5 @@
 import type { EngineApi } from '../contract/api';
-import type { Action, StepResult } from '../contract/types';
+import type { Action, RunState, StepResult } from '../contract/types';
 import { clone } from './clone';
 import { TIERS } from './balance';
 import { CLEANERS } from './cleaners';
@@ -9,7 +9,7 @@ import { dailyNumber, dailySeed } from './daily';
 import * as flow from './flow';
 import { MUTATIONS } from './mutations';
 import { previewPlace, previewPop } from './preview';
-import { gridOf } from './resolve';
+import { gridOf, oozeCap } from './resolve';
 import * as stage from './stage';
 import { fuseTiles, tileInfo } from './tiles';
 
@@ -73,3 +73,5 @@ export const engine: EngineApi = {
 
 export { GRIME_RULES } from './balance';
 export { TUTORIAL_CELLS } from './stage';
+/** The one rule about chains, for the sheet of any special tile. */
+export const oozeRule = (s: RunState): string => (oozeCap(s) === 2 ? 'Each tile can ooze twice in one play.' : `Each tile can ooze ${oozeCap(s)} times in one play.`);

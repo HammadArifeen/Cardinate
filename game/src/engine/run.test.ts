@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Action, DoorKind, RunEvent, RunPhase, RunState } from '../contract/types';
-import { CRUMBS, GRIME_RULES, HAND_SIZE, MIN_DECK, RARITY_WEIGHTS, RUN_STAGES, TARGETS } from './balance';
+import { FIRST_DAILY } from '../contract/brand';
+import type { Action, DoorKind, MutationId, RunEvent, RunPhase, RunState, TileKind } from '../contract/types';
+import { BOSS_TARGET, CRUMBS, GRIME, GRIME_RULES, HAND_SIZE, MIN_DECK, RARITY_WEIGHTS, RUN_STAGES, TARGETS } from './balance';
 import { dailyNumber } from './daily';
 import { engine, TUTORIAL_CELLS } from './index';
 import { chooseMishap, MISHAP_IDS, mishapView } from './mishaps';
@@ -60,7 +61,24 @@ describe('determinism', () => {
   });
   it('numbers days from the local date', () => {
     const d = new Date(2027, 0, 3, 23, 59);
-    expect([engine.dailySeed(d), dailyNumber(d)]).toEqual(['2027-01-03', 3]);
+    expect([engine.dailySeed(d), dailyNumber(d)]).toEqual(['2027-01-03', 4]);
+    expect([new Date(2026, 11, 31), new Date(2026, 11, 31, 23, 59), new Date(2027, 0, 1), new Date(2027, 11, 31)].map(dailyNumber)).toEqual([1, 1, 2, 366]);
+    expect(engine.dailySeed(new Date(2026, 11, 31))).toBe(FIRST_DAILY);
+  });
+  it('never deals a Daily a mutation its deck cannot use', () => {
+    const kinds: Partial<Record<MutationId, TileKind[]>> = { roller: ['spinR', 'spinL'], oneeighty: ['spinR', 'spinL'], pusher: ['shove'], force: ['shove'], puller: ['slurp'], vacuum: ['slurp'] };
+    const seen = new Set<string>();
+    for (let i = 0; i < 366 * 3; i++) {
+      const day = engine.dailySeed(new Date(2026, 11, 31 + i));
+      const { deck, mutations } = newRun(day, { mode: 'daily' });
+      expect(deck).toHaveLength(15);
+      for (const { id } of mutations) {
+        seen.add(id);
+        if (kinds[id]) expect(deck.some((t) => kinds[id]!.includes(t.kind)), `${day} ${id}`).toBe(true);
+        if (['detonator', 'regrowth', 'fusewarm', 'defuse'].includes(id)) expect(deck.filter((t) => t.pips.includes(3)).length, `${day} ${id}`).toBeGreaterThanOrEqual(2);
+      }
+    }
+    expect(seen.size).toBeGreaterThan(25);
   });
 });
 
@@ -97,6 +115,18 @@ describe('a run', () => {
     expect(engine.stageTarget(7, 10, 0)).toBeGreaterThan(engine.stageTarget(7, 0, 0) * 1.3);
     expect(engine.stageTarget(7, 0, 3)).toBeLessThan(engine.stageTarget(7, 0, 0) * 0.8);
   });
+  it('sets a boss target that fits the boss', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 60; i++) {
+      const s = newRun(`hp${i}`);
+      s.stage.index = 6;
+      s.phase = { t: 'lab' };
+      const { stage } = act(s, { t: 'labSkip' }).state;
+      seen.add(stage.cleaner!.id);
+      expect(Math.abs(stage.target / (engine.stageTarget(7, 0, 0) * BOSS_TARGET[stage.cleaner!.id]) - 1)).toBeLessThan(0.02);
+    }
+    expect(seen.size).toBe(7);
+  });
   it('respects unlocked mutations', () => {
     for (let i = 0; i < 20; i++) {
       const s = act(clear(newRun(`u${i}`, { unlocked: { mutations: ['topdog', 'lefty', 'megagoo'] } })), { t: 'draftSkip' }).state;
@@ -110,7 +140,7 @@ describe('a run', () => {
     const [clean, filthy] = [0, 10].map((grime) => newRun('g', { grime }));
     expect(filthy.stage.plays).toBe(clean.stage.plays - 1);
     expect(filthy.stage.tosses).toBe(clean.stage.tosses - 1);
-    expect(filthy.deck).toHaveLength(15);
+    expect(filthy.deck).toHaveLength(12 + GRIME.duds5);
     let s = filthy;
     for (let i = 0; i < 2; i++) {
       s = act(clear(s), { t: 'draftSkip' }).state;
@@ -213,6 +243,17 @@ describe('mishaps', () => {
       }
     }
   });
+  it('keeps its word: the neighbour always swaps in a bigger tile', () => {
+    const base = at('neighbour').s;
+    for (let i = 0; i < 400; i++) {
+      const c = { s: structuredClone(base), ev: [], charge: 0 };
+      c.s.rng = i;
+      const plain = c.s.deck.filter((t) => t.kind === 'plain').map(pipCount);
+      chooseMishap(c, 'neighbour', 'swap', 0);
+      expect(pipCount(c.s.deck.at(-1)!)).toBeGreaterThan(Math.min(...plain));
+      expect(c.s.deck).toHaveLength(base.deck.length);
+    }
+  });
   it('does not repeat until all have been seen', () => {
     const s = newRun('pack');
     const seen = new Set<string>();
@@ -228,13 +269,14 @@ describe('mishaps', () => {
 });
 
 describe('bonus goals', () => {
-  it('come in all 7 kinds, never touch the target, and pay out once', () => {
+  it('come in 5 kinds on stage 1, never touch the target, and pay out once', () => {
     const kinds = new Map<string, RunState>();
     for (let i = 0; i < 200; i++) {
       const s = newRun(`b${i}`);
       kinds.set(s.stage.bonus!.kind, s);
     }
-    expect([...kinds.keys()].sort()).toEqual(['bigpop', 'ducks', 'playsleft', 'popchain', 'size', 'touch', 'zings']);
+    expect([...kinds.keys()].sort()).toEqual(['bigpop', 'ducks', 'playsleft', 'popchain', 'size']); // Zings and touching pips need a deck that grew first
+    expect(new Set(Array.from({ length: 60 }, (_, i) => act(behind('shop', `t${i}`).state, { t: 'shopLeave' }).state.stage.bonus?.kind))).toContain('touch');
     for (const s of kinds.values()) expect(s.stage.bonus!.text).toBeTruthy();
     expect(kinds.get('ducks')!.stage.board.filter((t) => t?.duck)).toHaveLength(2);
 
@@ -249,6 +291,21 @@ describe('bonus goals', () => {
     if (engine.groups(n).length) n = act(n, pop()).state;
     expect(n.stage.bonus!.done).toBe(true);
     expect(n.crumbs).toBe(crumbs + 5);
+  });
+  it('only asks for what the player can do', () => {
+    let zings = 0;
+    for (let i = 0; i < 400; i++) {
+      const s = newRun(`goal${i}`);
+      expect(s.stage.bonus!.kind).not.toBe('zings'); // the starter deck holds a single Zing
+      if (s.stage.bonus!.kind === 'touch') expect(s.stage.bonus!.need).toBe(3);
+      s.deck.forEach((t) => { t.pips[0] = 2; });
+      s.stage.index = i % 11;
+      s.phase = { t: 'lab' };
+      const b = act(s, { t: 'labSkip' }).state.stage.bonus;
+      if (b?.kind === 'touch') expect(b.need).toBeLessThanOrEqual(4);
+      if (b?.kind === 'zings') zings++;
+    }
+    expect(zings).toBeGreaterThan(5); // with the Zings to do it, the goal is back
   });
   it('carries plays and tosses into the next stage', () => {
     const s = newRun('carry');

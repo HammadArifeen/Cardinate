@@ -158,7 +158,7 @@ export type GameEvent =
   | { e: 'charge'; charge: number; need: number; ready: boolean }
   | { e: 'ability'; companion: CompanionId; target: AbilityTarget }
   | { e: 'mutation'; id: MutationId; cell?: Cell } // a mutation visibly fired
-  | { e: 'slipped' }
+  | { e: 'slipped' } // a long chain ended because its tiles had oozed their fill
   | { e: 'draw'; tiles: Tile[]; hand: Tile[] } // hand = full hand after drawing
   | { e: 'handGone'; uids: number[]; why: 'toss' | 'hoover' | 'reroll' }
   | { e: 'counts'; plays: number; pops: number; tosses: number }

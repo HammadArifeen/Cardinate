@@ -1,5 +1,5 @@
 import type { MutationDef, MutationId, Rarity, RunState } from '../contract/types';
-import { M, RARITY_WEIGHTS, type RarityTable } from './balance';
+import { M, OOZE_CAP, RARITY_WEIGHTS, STRETCHY_OOZES, type RarityTable } from './balance';
 import { weighted } from './rng';
 
 const def = (id: MutationId, rarity: Rarity, max: number, name: string, text: string): MutationDef => ({ id, name, text, rarity, max });
@@ -14,7 +14,7 @@ const LIST: MutationDef[] = [
   def('snackdrawer', 'common', 3, 'Snack Drawer', `Find ${M.snackdrawer} extra crumbs after every stage.`),
   def('choosy', 'common', 2, 'Fussy Eater', 'Drafts offer 1 more tile to turn your nose up at.'),
   def('thickskin', 'common', 3, 'Non-Stick', `Targets are ${Math.round((1 - M.thickskin) * 100)}% lower from the next stage on.`),
-  def('stretchy', 'common', 1, 'Extra Stretchy', 'Chain reactions run 40 steps longer before you slip.'),
+  def('stretchy', 'common', 1, 'Extra Stretchy', `Each tile can ooze ${OOZE_CAP + STRETCHY_OOZES} times in one play instead of ${OOZE_CAP}.`),
   def('starter', 'common', 1, 'Wet Floor', `Your first play of each stage gets +${M.starter} mult.`),
   def('cornered', 'common', 2, 'Corner Shop', `Tiles that ooze in a corner get +${M.cornered} mult.`),
 

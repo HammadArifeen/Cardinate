@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { signal } from '@preact/signals';
-import type { RewardSpot } from '../contract/api';
+import type { PlatformApi, RewardSpot } from '../contract/api';
 import { track } from './analytics';
 import { ADS, type Store } from './config';
 import { guard, sleep } from './guard';
@@ -22,7 +22,32 @@ const slot = {
 };
 const fresh = (k: Kind) => slot[k].at.value > 0 && Date.now() - slot[k].at.value < FRESH;
 
-/** Consent (UMP) → iOS tracking prompt → SDK → preload. Runs behind the game at every launch; safe to call again after an offline one. */
+/* A newcomer meets the game before any dialog: consent waits until an ad could first be of use (a reward is about to be
+   offered, or a run has ended). From then on every launch gets ready early. */
+const USED = 'platform.ads', BREAKS = 'platform.interstitials';
+let storage: PlatformApi['storage'] | null = null;
+let asked = false;
+/** The game has asked for a break between runs before, so the next one may load ahead of time. */
+let breaks = false;
+const remember = (key: string, on: boolean) => void guard(async () => { await (on ? storage?.set(key, '1') : storage?.remove(key)); }, undefined);
+
+/** At launch, and again on return to the app in case the last try was offline. */
+export async function wake(st: PlatformApi['storage']) {
+  storage = st;
+  if (!asked) { asked = (await st.get(USED)) === '1'; breaks = (await st.get(BREAKS)) === '1'; }
+  if (asked) await start();
+}
+/** An ad would be useful from now on. */
+export function want() {
+  if (asked) return;
+  asked = true;
+  remember(USED, true);
+  void start();
+}
+/** The player bought something: no more breaks, so none are downloaded either. */
+export function noBreaks() { breaks = false; remember(BREAKS, false); }
+
+/** Consent (UMP) → iOS tracking prompt → SDK → preload. */
 export async function start() {
   if (sdk || starting) return;
   starting = true;
@@ -40,7 +65,7 @@ export async function start() {
     await AdMob.initialize({ maxAdContentRating: m.MaxAdContentRating[ADS.maxRating] });
     sdk = m;
     void load('rewarded');
-    void load('interstitial');
+    if (breaks) void load('interstitial');
   } catch (err) {
     console.warn('ads unavailable', err);
   } finally {
@@ -85,19 +110,25 @@ async function present(k: Kind): Promise<boolean> {
   } finally {
     handles.forEach((h) => void guard(() => h.remove(), undefined));
     showing = false;
-    void load(k);
+    if (k === 'rewarded' || breaks) void load(k);
   }
   return earned;
 }
 
-/** Reads a signal, so a component that calls it re-renders when an ad arrives. */
-export const rewardedReady = (_spot: RewardSpot) => fresh('rewarded');
+/** Reads a signal, so a component that calls it re-renders when an ad arrives. Asking means an offer is due, except that
+    nobody gets a consent dialog in the middle of losing their first run: that one waits for the result screen. */
+export function rewardedReady(spot: RewardSpot) {
+  if (!asked && spot !== 'revive') queueMicrotask(want);
+  return fresh('rewarded');
+}
 export async function showRewarded(spot: RewardSpot) {
   const earned = await present('rewarded').catch(() => false);
   track('ad_rewarded', { spot, earned });
   return earned;
 }
 export async function showInterstitial() {
+  want();
+  if (!breaks) { breaks = true; remember(BREAKS, true); }
   if (!fresh('interstitial')) { slot.interstitial.tries = 0; void load('interstitial'); return; }
   await present('interstitial').catch(() => false);
   track('ad_interstitial');

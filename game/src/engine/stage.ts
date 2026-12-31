@@ -1,5 +1,5 @@
 import type { AbilityTarget, Cell, CleanerId, PipPos, RunState, StageState } from '../contract/types';
-import { BASE, BOARD, CRUMBS, DAILY, ENDLESS_GROWTH, GRIME, GRIMY_TARGET, M, REVIVE, RUN_STAGES, STAGES_PER_WORLD, TARGETS } from './balance';
+import { BASE, BOARD, BOSS_TARGET, CRUMBS, DAILY, ENDLESS_GROWTH, FIRST_BOSSES, GRIME, GRIMY_TARGET, M, REVIVE, RUN_STAGES, STAGES_PER_WORLD, TARGETS } from './balance';
 import { checkBonus, rollBonus } from './bonus';
 import { announce, POWERS, refreshIntent, tickCleaner, tickFoam } from './cleaners';
 import { abilityCouldHelp, baseNeed, chargeUp, emitCharge, runAbility } from './companions';
@@ -31,11 +31,11 @@ export const emptyStage = (index: number, world: number): StageState => ({
   cleaner: null, bonus: null, freePop: false, slick: 0, biggestGoo: 0, biggestPop: 0, bestPlay: 0, status: 'playing', revived: false,
 });
 
-/** The Inspector ends world 3; the other bosses are dealt without repeats. */
+/** A gentle boss ends world 1 and the Inspector world 3; the others are dealt without repeats. */
 function bossFor(s: RunState, index: number): CleanerId {
   if (index === RUN_STAGES - 1) return 'inspector';
   if (index > RUN_STAGES) return pick(s, [...POWERS, 'inspector' as const]);
-  const boss = pick(s, POWERS.filter((_, i) => i !== s.x.lastBoss));
+  const boss = pick(s, (index < STAGES_PER_WORLD ? FIRST_BOSSES : POWERS).filter((id) => POWERS.indexOf(id) !== s.x.lastBoss));
   s.x.lastBoss = POWERS.indexOf(boss);
   return boss;
 }
@@ -60,10 +60,12 @@ export function startStage(c: Ctx, index: number, opts: { tutorial?: boolean } =
   Object.assign(s.x, { stageZings: 0, popStreak: 0, lonerUsed: 0, twinsUsed: 0, perpetual: 0, fizzPlay: 0, grimy: s.grimyNext ? 1 : 0 });
   if (!daily) {
     const mod = (s.grimyNext ? GRIMY_TARGET : 1) * (s.x.targetPct ? s.x.targetPct / 100 : 1);
-    st.target = mod === 1 ? stageTarget(index, s.grime, mut(s, 'thickskin')) : round(stageTarget(index, s.grime, mut(s, 'thickskin')) * mod);
     s.x.targetPct = 0;
     if (boss) installCleaner(s, bossFor(s, index), false);
     else if (s.grimyNext || (s.grime >= 8 && index % STAGES_PER_WORLD === STAGES_PER_WORLD - 2)) installCleaner(s, pick(s, POWERS), true);
+    const full = mod * (boss ? BOSS_TARGET[st.cleaner!.id] : 1);
+    st.target = stageTarget(index, s.grime, mut(s, 'thickskin'));
+    if (full !== 1) st.target = round(st.target * full);
   }
   s.grimyNext = false;
   s.ability.need = baseNeed(s);
@@ -235,9 +237,13 @@ export function ability(c: Ctx, target: AbilityTarget): void {
 export function giveUp(c: Ctx): void {
   const st = requirePlaying(c.s);
   if (st.mode === 'daily') { endDaily(c); return; }
-  st.status = 'failed';
-  emit(c, { e: 'failed', canRevive: false });
-  endRun(c);
+  failStage(c, !canPlay(st)); // out of plays it is an ordinary failure, second chance included; earlier it ends the run
+}
+function failStage(c: Ctx, mayRevive: boolean): void {
+  const canRevive = mayRevive && !c.s.x.revived;
+  c.s.stage.status = 'failed';
+  emit(c, { e: 'failed', canRevive });
+  if (!canRevive) endRun(c);
 }
 
 export function revive(c: Ctx): void {
@@ -262,10 +268,7 @@ function settleTurn(c: Ctx): void {
   emitCounts(c);
   if (canPlay(st) || canPop(st) || abilityCouldHelp(s)) return;
   if (st.mode === 'daily') { endDaily(c); return; }
-  const canRevive = !s.x.revived;
-  st.status = 'failed';
-  emit(c, { e: 'failed', canRevive });
-  if (!canRevive) endRun(c);
+  failStage(c, true);
 }
 
 function endDaily(c: Ctx): void {

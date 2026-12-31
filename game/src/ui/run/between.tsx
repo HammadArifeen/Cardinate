@@ -10,9 +10,9 @@ import { meta } from '../../meta';
 import { audio } from '../../audio';
 import { platform } from '../../platform';
 import { act, phase, run } from '../game';
-import { closeSheet, fmt, openSheet, tap, toast } from '../store';
+import { closeSheet, fmt, openSheet, route, tap, toast } from '../store';
 import { Btn, IconBtn } from '../kit';
-import { Bubble, Me, Price, RarityTag, RunMap, Tv, Wallet, ownedCount, plural, sameKey, stackTiles, watchAd } from './bits';
+import { Bubble, Me, Price, RarityTag, RunMap, STAGES, Tv, Wallet, ownedCount, plural, sameKey, stackTiles, watchAd } from './bits';
 import { pauseSheet } from './sheets';
 import { Lab } from './lab';
 
@@ -31,7 +31,7 @@ export function Between() {
     switch (p.t) {
       case 'draft': return <Draft key={p.options.map((o) => o.uid).join()} p={p} s={s} />;
       case 'mutation': return <PickMutation p={p} s={s} />;
-      case 'doors': return <Doors p={p} />;
+      case 'doors': return <Doors p={p} s={s} />;
       case 'shop': return <Shop p={p} s={s} />;
       case 'lab': return <Lab s={s} />;
       case 'event': return <Event p={p} />;
@@ -49,6 +49,26 @@ export function Between() {
 }
 const Foot = ({ children }: { children: ComponentChildren }) => <footer class="rn-foot">{children}</footer>;
 
+/** Fills the wall above the choice with what the choice is for. Tall phones only: see .rn-peek in run.css. */
+function NextUp({ s }: { s: RunState }) {
+  const at = s.stage.index + 1, boss = at % 4 === 3, last = at === STAGES - 1;
+  const target = engine.stageTarget(at, s.grime, ownedCount(s, 'thickskin'));
+  return (
+    <div class={`rn-peek next ${boss ? 'boss' : ''}`}>
+      {boss ? <span class="who"><Cleaner id={last ? 'inspector' : 'squeegee'} size={92} mood="smug" class={last ? '' : 'dark'} /></span> : <Me size={96} mood="happy" />}
+      <div class="grow"><p>Next up</p><h2>{last ? 'The Inspector' : boss ? 'A cleaner' : `Stage ${at + 1}`}</h2><p>{boss ? 'About' : 'Make'} <b class="num">{fmt(target)}</b>{boss ? ' sends them home' : ' to clear it'}</p></div>
+    </div>
+  );
+}
+function DeckPeek({ s }: { s: RunState }) {
+  return (
+    <button type="button" class="rn-peek deck tap" aria-label={`Your deck, ${plural(s.deck.length, 'tile')}`} onClick={tap(() => openSheet({ body: () => <div class="col g12"><h2>Your deck, {plural(s.deck.length, 'tile')}</h2><div class="rn-tilegrid">{stackTiles(s.deck).map(({ tile, n }) => <span key={tile.uid}><Tv tile={tile} size={58} />{n > 1 && <b class="num">x{n}</b>}</span>)}</div></div> }))}>
+      <p>Your deck <b class="num">{s.deck.length}</b></p>
+      <span class="rn-deckrow">{stackTiles(s.deck).slice(0, 12).map(({ tile, n }) => <span key={tile.uid}><Tv tile={tile} size={46} />{n > 1 && <b class="num">x{n}</b>}</span>)}</span>
+    </button>
+  );
+}
+
 /* ---- draft ---- */
 function Draft({ p, s }: { p: P<'draft'>; s: RunState }) {
   const [sel, setSel] = useState(-1);
@@ -57,6 +77,7 @@ function Draft({ p, s }: { p: P<'draft'>; s: RunState }) {
   return (
     <div class="rn-room rn-draft">
       <h1 class="rn-title">{p.picksLeft > 1 ? `Take ${p.picksLeft} tiles` : 'Take one tile'}</h1>
+      <DeckPeek s={s} />
       <div class={`rn-shelf n${p.options.length} ${sel >= 0 ? 'picked' : ''}`}>
         {p.options.map((o, n) => <button type="button" key={o.uid} class={sel === n ? 'on' : ''} style={{ '--i': n }} aria-pressed={sel === n} aria-label={engine.tileInfo(o).name} onClick={tap(() => setSel(n))}><Tv tile={o} size={p.options.length > 3 ? 92 : 108} /></button>)}
       </div>
@@ -102,17 +123,19 @@ export const DOORS: Record<DoorKind, { name: string; text: string }> = {
   event: { name: 'Odd noise', text: 'Could be good. Could be a cat.' },
   grimy: { name: 'The grimy way', text: 'Next stage is harder and a cleaner is about. Clear it for a mutation.' },
 };
-function Doors({ p }: { p: P<'doors'> }) {
+function Doors({ p, s }: { p: P<'doors'>; s: RunState }) {
   const [sel, setSel] = useState(-1), [going, setGoing] = useState(false);
   const d = p.doors[sel];
   const enter = async () => {
     setGoing(true); audio.ui('whoosh');
     await new Promise((r) => setTimeout(r, 420));
+    if (route.value !== 'play') return; // left meanwhile: the saved run is still at the doors, on disk and on Home
     if (!(await send({ t: 'door', index: sel }))) setGoing(false);
   };
   return (
     <div class={`rn-room rn-doors ${going ? 'going' : ''}`}>
       <h1 class="rn-title">Which way?</h1>
+      <NextUp s={s} />
       <div class={`rn-doorrow n${p.doors.length}`}>
         {p.doors.map((k, n) => (
           <button type="button" key={n} class={sel === n ? 'on' : ''} style={{ '--i': n }} aria-pressed={sel === n} aria-label={DOORS[k].name} onClick={tap(() => { if (!going) setSel(n); })}>
@@ -157,22 +180,19 @@ function Shop({ p, s }: { p: P<'shop'>; s: RunState }) {
   return (
     <div class="rn-room rn-shop">
       <p class="rn-sign d" aria-hidden="true">Slime &amp; Sons</p>
-      <div class="rn-keeper"><GooBlob size={230} color="#7FA08F" mood={it ? 'happy' : 'idle'} /><Bubble tail="left" key={say}>{say}</Bubble></div>
+      <div class="rn-keeper" onClick={() => setSel(null)}><GooBlob size={230} color="#7FA08F" mood={it ? 'happy' : 'idle'} /><Bubble tail="left" key={say}>{say}</Bubble></div>
       <div class="rn-counter">
         <div class="rn-rack">{tiles.map((i) => <Item key={i.id} i={i} />)}</div>
         <div class="rn-rack low">{rest.map((i) => <Item key={i.id} i={i} />)}</div>
         <Foot>
-          {it && info ? (
-            <>
-              <div class="rn-shopinfo" key={it.id}><h2>{info.name}{it.type === 'mutation' && ownedCount(s, it.mutation!) > 0 && <span class="rn-times"> you have {ownedCount(s, it.mutation!)}</span>}</h2><p>{info.text || 'Plain goo. Joins up with anything.'}</p></div>
-              <div class="row g8">
-                {it.type === 'reroll' && freeRoll && <Btn kind="tile" icon="ad" disabled={wait} onClick={() => void free()}>Free</Btn>}
-                <Btn class="grow" disabled={short > 0} sound="buy" onClick={() => (it.type === 'remove' ? pickTile(s.deck, 'Bin which tile?', 'Bin it', (t) => void buy(t.uid)) : void buy())}>{short > 0 ? `${plural(short, 'crumb')} short` : it.type === 'remove' ? 'Choose the tile' : `Buy for ${it.price}`}</Btn>
-              </div>
-            </>
-          ) : (
-            <><p class="rn-shopinfo">Tap something to see what it does.</p><Btn wide kind="tile" class="rn-leave" onClick={() => void send({ t: 'shopLeave' })}>Leave the shop</Btn></>
-          )}
+          {it && info
+            ? <div class="rn-shopinfo row g8" key={it.id}><div class="grow"><h2>{info.name}{it.type === 'mutation' && ownedCount(s, it.mutation!) > 0 && <span class="rn-times"> you have {ownedCount(s, it.mutation!)}</span>}</h2><p>{info.text || 'Plain goo. Joins up with anything.'}</p></div>{it.type === 'reroll' && freeRoll && <Btn kind="tile" size="sm" icon="ad" disabled={wait} label="Watch an ad for free new stock" onClick={() => void free()}>{wait ? 'Loading' : 'Free'}</Btn>}</div>
+            : <p class="rn-shopinfo">Tap something to see what it does.</p>}
+          {/* Both buttons keep their place whatever is picked: a double tap on Buy must never land on Leave. */}
+          <div class="row g8">
+            <Btn kind="tile" class="rn-leave" label="Leave the shop" onClick={() => void send({ t: 'shopLeave' })}>Leave</Btn>
+            <Btn class="grow" disabled={!it || short > 0} sound="buy" onClick={() => (it?.type === 'remove' ? pickTile(s.deck, 'Bin which tile?', 'Bin it', (t) => void buy(t.uid)) : void buy())}>{!it ? 'Buy' : short > 0 ? `${plural(short, 'crumb')} short` : it.type === 'remove' ? 'Choose the tile' : `Buy for ${it.price}`}</Btn>
+          </div>
         </Foot>
       </div>
     </div>

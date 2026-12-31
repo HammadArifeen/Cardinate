@@ -6,7 +6,7 @@ The app runs today with Google's public **test** ads and with the store switched
 
 | What | Where | Now |
 |---|---|---|
-| Landing page (used in dares, shares, privacy link) | `src/contract/brand.ts` → `shareUrl` | `https://oozle.example/` placeholder |
+| Landing page (used in dares, shares, privacy link) | build variable `VITE_SHARE_URL`, for CI a GitHub repository variable of the same name | empty: the web build links to its own address, the apps share text, picture and a dare code without a link, and have no privacy link (stores require one) |
 | AdMob **app** id, Android | `android/app/src/main/res/values/strings.xml` → `admob_app_id` | Google test id |
 | AdMob **app** id, iOS | `ios/App/App/Info.plist` → `GADApplicationIdentifier` | Google test id |
 | AdMob **ad unit** ids (rewarded, interstitial × 2 platforms) | `src/platform/config.ts` → `ADS` | Google test ids |
@@ -31,16 +31,17 @@ Same id in App Store Connect, Play Console (*In-app products*) and RevenueCat. T
 
 | Id | Type | Suggested price | Contents |
 |---|---|---|---|
-| `oozle_no_ads` | non-consumable | 3.99 USD | no more interstitials |
+| `oozle_no_ads` | non-consumable | 1.99 USD | no more interstitials |
 | `oozle_starter` | non-consumable | 2.99 USD | 120 Pearls, Humbug skin, 3 streak freezes |
 | `oozle_splat_pass` | **consumable** | 4.99 USD | paid track of the current 28-day season |
-| `oozle_pearls_s` | consumable | 1.99 USD | 80 Pearls |
+| `oozle_pearls_s` | consumable | 2.99 USD | 120 Pearls |
 | `oozle_pearls_m` | consumable | 4.99 USD | 220 Pearls |
 | `oozle_pearls_l` | consumable | 9.99 USD | 600 Pearls |
 
-- Any purchase also removes interstitials. Say so on the store page.
-- The pass is consumable because it is bought again each season. "Restore purchases" therefore returns only No Ads and the Starter Bundle; tell players that before they buy.
-- Prices in the app always come from the store. The prices in `config.ts` appear only in the web build's test store.
+- Any purchase also removes interstitials. Say so on the store page. Keep No Ads the cheapest item, or it is a bad deal.
+- The pass is consumable because it is bought again each season. "Restore purchases" returns No Ads and the Starter Bundle, and also turns ads off again for anyone the store reports as having ever paid for anything. Pearls and passes themselves do not come back; tell players that before they buy. A store may not report finished consumables after a reinstall, so test this on both.
+- The app does not sell the pass in the last 3 days of a season and warns in the last 7.
+- Prices in the app always come from the store. The prices in `config.ts` appear only in the preview store (`VITE_DEMO_STORE=1`).
 - Purchases that finish while the app is closed, or after a parent approves them, are delivered through `onLatePurchase` at the next start.
 - Test with a Sandbox Apple account and a Play licence tester: buy, cancel, buy twice, kill the app mid-purchase, reinstall and restore.
 
@@ -114,6 +115,15 @@ Toolchain: Node 22, Capacitor 8.7, JDK 21, Android SDK 36, Xcode 26 or later. Go
 npm ci && npm run build && npx cap sync
 ```
 
+Build variables, both optional:
+
+| Variable | Meaning |
+|---|---|
+| `VITE_SHARE_URL` | Public address of the game, used in every shared link. |
+| `VITE_DEMO_STORE=1` | Adds a pretend store and pretend ads, labelled "Preview: nothing is charged". For showing the game to people only: never set it for a public build. `npm run build:single` and `npm run dev` set it by themselves. |
+
+Supported from iOS 16.4 and Android WebView 113. Older WebViews see `public/unsupported.html`.
+
 **CI** (`.github/workflows/oozle.yml`) builds on every push to `main` or `claude/**`: the web build, an installable debug APK and an unsigned simulator app, all under the run's *Artifacts*.
 
 **Android release**: create an upload key once and keep it out of git.
@@ -179,7 +189,7 @@ Put `storeFile` (relative to `android/`), `storePassword`, `keyAlias` and `keyPa
 - [ ] Dare link opens the app cold, opens it warm, and opens the web build without the app
 - [ ] Android back button, a phone call mid-run, killing the app mid-run: the run resumes
 - [ ] Notification arrives, uses the right icon, and stops when switched off in Settings
-- [ ] Notch, punch-hole, gesture bar and three-button bar phones; a small phone (360 × 640); a 120 Hz phone; an Android 7 phone with an old WebView
+- [ ] Notch, punch-hole, gesture bar and three-button bar phones; a small phone (360 × 640); a 120 Hz phone; an old Android phone with WebView 113 or newer, and one below that (it must show the "update your WebView" page); an iPhone on iOS 16.4
 - [ ] Play pre-launch report clean; TestFlight external test approved
 - [ ] Privacy policy, support address, `app-ads.txt` reachable
 - [ ] Phased release (iOS) and staged rollout from 10 % (Play)

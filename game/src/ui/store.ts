@@ -49,4 +49,5 @@ effect(() => {
 });
 
 export const tap = (fn?: () => void, s: 'tap' | 'buy' | 'close' = 'tap') => () => { audio.unlock(); audio.ui(s); platform.haptic('light'); fn?.(); };
-export const fmt = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 1 : 2)}M` : n >= 1e5 ? `${Math.floor(n / 1000)}k` : Math.round(n).toLocaleString('en-US'));
+const short = (n: number, unit: number, letter: string) => { const d = n >= unit * 10 ? 10 : 100; return `${(Math.floor((n / unit) * d) / d).toFixed(d === 10 ? 1 : 2)}${letter}`; };
+export const fmt = (n: number) => (n >= 1e9 ? short(n, 1e9, 'bn') : n >= 1e6 ? short(n, 1e6, 'M') : n >= 1e5 ? `${Math.floor(n / 1000)}k` : Math.round(n).toLocaleString('en-US'));

@@ -1,14 +1,17 @@
 /** Profile shape, repair and migration, plus the debounced writer. Nothing here knows the rules of the game. */
 import { SKINS } from '../contract/theme';
 import type { DailyResult, PassTier, Profile, Quest, Settings } from '../contract/meta';
-import type { CleanerId, CompanionId, MutationId, RunState } from '../contract/types';
+import type { CleanerId, CompanionId, MutationId, RunPhase, RunState, Tile, TileKind } from '../contract/types';
 import type { ProductId } from '../contract/api';
+import { engine } from '../engine';
 import { COMPANION_IDS, MAX_COMPANION_LEVEL, MAX_FREEZES, PRODUCT_GRANTS, levelForXp } from './economy';
 import { cleanName } from './share';
 import { isDayKey } from './time';
 
 export interface Storage { get(k: string): Promise<string | null>; set(k: string, v: string): Promise<void>; remove(k: string): Promise<void> }
 export const KEYS = { profile: 'meta.profile', backup: 'meta.profile.bak', run: 'meta.run' } as const;
+/** Names the one tab (or app start) that may write. The newest one takes it; see Writer. */
+export const OWNER = 'meta.owner';
 export const SAVE_VERSION = 1;
 export const MAX_RESULTS = 60;
 
@@ -104,7 +107,7 @@ export function repairProfile(raw: unknown, now: number): Profile {
     globs: int(r.globs, 0), pearls: int(r.pearls, 0), xp, level: levelForXp(xp),
     companions, equipped: companions[r.equipped as CompanionId] ? (r.equipped as CompanionId) : 'blip',
     skins, skin: skins.includes(str(r.skin, '')) ? str(r.skin, '') : 'classic',
-    runs: int(r.runs, 0), wins: int(r.wins, 0), grimeUnlocked: int(r.grimeUnlocked, 0, 10),
+    runs: int(r.runs, 0), wins: int(r.wins, 0), grimeUnlocked: int(r.grimeUnlocked, 0, 11),
     bestScore: int(r.bestScore, 0), bestGoo: int(r.bestGoo, 0), bestPop: int(r.bestPop, 0), bestStage: int(r.bestStage, 0),
     tutorialDone: bool(r.tutorialDone, false), seenHints: texts(r.seenHints), seenMutations: texts(r.seenMutations) as MutationId[], beatenCleaners: beaten,
     daily: { last: day(daily.last), streak, bestStreak: Math.max(streak, int(daily.bestStreak, 0)), freezes: int(daily.freezes, 1, MAX_FREEZES), results: results(daily.results) },
@@ -141,25 +144,42 @@ export function decodeSave(text: string | null, now: number, migrations = MIGRAT
 }
 export const encodeSave = (s: Save) => JSON.stringify({ v: SAVE_VERSION, profile: s.profile, ledger: s.ledger });
 
+const PHASES: Record<RunPhase['t'], 1> = { stage: 1, draft: 1, mutation: 1, doors: 1, shop: 1, lab: 1, event: 1, won: 1, over: 1 };
+const KINDS: Record<TileKind, 1> = { plain: 1, spinR: 1, spinL: 1, shove: 1, slurp: 1, spill: 1, spark: 1 };
+const MODES: Record<RunState['mode'], 1> = { run: 1, daily: 1, practice: 1, dare: 1 };
+const goodTile = (t: Tile | null | undefined) => t == null || (t.kind in KINDS && Array.isArray(t.pips) && t.pips.length === 9 && t.pips.every((p) => p >= 0 && p <= 4) && Array.isArray(t.lit) && Array.isArray(t.dirs));
+/** Every name in the save still means something in this build. An update may have dropped a mutation or renamed an Oozling. */
+function known(s: RunState): boolean {
+  const { stage: st, phase: p } = s, m = (id: MutationId) => id in engine.mutations;
+  return s.mode in MODES && s.ability.companion in engine.companions && s.mutations.every((x) => m(x.id)) && p.t in PHASES
+    && (!st.cleaner || (st.cleaner.id in engine.cleaners && (!st.cleaner.intent || st.cleaner.intent.power in engine.cleaners)))
+    && [s.deck, st.board, st.hand, st.drawPile, st.discard].every((l) => Array.isArray(l) && l.every(goodTile))
+    && (p.t !== 'mutation' || p.options.every(m)) && (p.t !== 'draft' || p.options.every(goodTile))
+    && (p.t !== 'shop' || p.items.every((i) => goodTile(i.tile) && (!i.mutation || m(i.mutation))));
+}
+
 export function decodeRun(text: string | null): RunState | null {
   if (!text) return null;
   try {
     const s = JSON.parse(text) as RunState;
     const ok = s && s.v === 1 && typeof s.seed === 'string' && typeof s.rng === 'number' && Array.isArray(s.deck) && Array.isArray(s.mutations)
       && s.stage && Array.isArray(s.stage.board) && s.stage.board.length === 25 && Array.isArray(s.stage.hand) && s.phase && typeof s.phase.t === 'string' && s.stats && s.ability;
-    return ok ? s : null;
+    return ok && known(s) ? s : null;
   } catch {
     return null;
   }
 }
 
-/** Collects changes for a moment, then writes. Writes never overlap; a failed one stays dirty and is retried with the next. */
+/**
+ * Collects changes for a moment, then writes. Writes never overlap; a failed one stays dirty and is retried with the next.
+ * The profile always goes first: a finished run leaves the disk only once its reward is on it.
+ */
 export class Writer {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private dirty = new Map<string, () => string | null>();
   private chain: Promise<void> = Promise.resolve();
   private last = new Map<string, string>();
-  constructor(private store: Storage, private delay = 400) {}
+  constructor(private store: Storage, private allowed: () => Promise<boolean> = async () => true, private delay = 400) {}
 
   /** `text` is read when the write happens; null deletes the key. */
   put(key: string, text: () => string | null): void {
@@ -173,11 +193,16 @@ export class Writer {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.chain = this.chain.then(async () => {
-      const batch = [...this.dirty];
+      if (!this.dirty.size) return;
+      // Another tab has taken over: what this one still holds is out of date.
+      if (!(await this.allowed())) { this.dirty.clear(); return; }
+      const batch = [...this.dirty].sort(([a], [b]) => Number(b === KEYS.profile) - Number(a === KEYS.profile));
       this.dirty.clear();
+      let unpaid = false;
       for (const [key, read] of batch) {
         try {
           const text = read();
+          if (text === null && unpaid) throw new Error('reward not on disk yet');
           if (text === null) await this.store.remove(key);
           else if (text !== this.last.get(key)) {
             // The previous good profile moves to the backup first, so a write cut short always leaves one readable copy.
@@ -187,6 +212,7 @@ export class Writer {
           }
           if (text === null) this.last.delete(key); else this.last.set(key, text);
         } catch {
+          if (key === KEYS.profile) unpaid = true;
           if (!this.dirty.has(key)) this.dirty.set(key, read);
         }
       }

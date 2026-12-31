@@ -18,7 +18,7 @@ export interface Profile {
   companions: Partial<Record<CompanionId, { level: number }>>;
   equipped: CompanionId;
   skins: string[]; skin: string;
-  runs: number; wins: number; grimeUnlocked: number; bestScore: number; bestGoo: number; bestPop: number; bestStage: number;
+  runs: number; wins: number; /** highest level open; 11 = level 10 is won too */ grimeUnlocked: number; bestScore: number; bestGoo: number; bestPop: number; bestStage: number;
   tutorialDone: boolean; seenHints: string[];
   seenMutations: MutationId[]; beatenCleaners: Partial<Record<CleanerId, number>>;
   daily: { last: string | null; streak: number; bestStreak: number; freezes: number; results: DailyResult[] };
@@ -29,7 +29,7 @@ export interface Profile {
   claimedLevels: number[];
   unread: string[];
 }
-export interface RunSummary { globs: number; xp: number; passXp: number; levelBefore: number; levelAfter: number; records: string[]; unlocked: Feature[]; questsProgressed: Quest[]; doubled: boolean }
+export interface RunSummary { globs: number; xp: number; passXp: number; levelBefore: number; levelAfter: number; records: string[]; unlocked: Feature[]; /** new in the draw from the next run on */ mutations: MutationId[]; /** Grime level won for the first time, paid with `n` pearls */ firstGrime?: { level: number; n: number }; questsProgressed: Quest[]; doubled: boolean }
 
 export interface MetaApi {
   profile: Signal<Profile>;
@@ -43,6 +43,8 @@ export interface MetaApi {
   features: ReadonlySignal<Set<Feature>>;
   featureLevel(f: Feature): number;
   xpForLevel(level: number): number;
+  /** mutations a run may offer at the player's level */
+  openMutations(): MutationId[];
   finishRun(state: RunState): RunSummary; // call exactly once per run; updates quests, records, xp
   doubleGlobs(s: RunSummary): RunSummary;
   finishDaily(state: RunState, popTiers: number[]): DailyResult;

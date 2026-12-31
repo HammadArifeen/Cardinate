@@ -51,6 +51,7 @@ export class Player {
       this.queue.shift();
       if (!this.queue.length && b.latest && !b.matches(b.latest.stage)) { this.resyncs++; b.hardSync(b.latest.stage); }
       b.fillSlots(true);
+      if (!this.queue.length) b.rest();
       if (b.latest) b.frozen = b.latest.stage.cleaner?.frozen ?? 0;
       job.done();
     }
@@ -141,19 +142,19 @@ export class Player {
       case 'pop': return this.pop(ev);
       case 'slick': {
         const [x, y] = this.lastPop ?? [l.w / 2, l.by + l.side / 2];
-        b.fx.float(`FLOOR x${ev.slick + 1}`, clamp(x, 90, l.w - 90), y + 14, 27, '#FFFFFF', undefined, y - 56, 0.7, 0.6);
+        this.float(`Floor +${ev.slick}`, clamp(x, 90, l.w - 90), y + 14, 27, '#FFFFFF', undefined, y - 56, 0.7, 0.6);
         return this.wait(220);
       }
       case 'refund': {
         const [x, y] = this.lastPop ?? [l.w / 2, l.by + l.side / 2], word = (n: number | undefined, one: string, many: string) => (n ? [`+${n} ${n > 1 ? many : one}`] : []), bits = [...word(ev.plays, 'PLAY', 'PLAYS'), ...word(ev.pops, 'POP', 'POPS'), ...word(ev.tosses, 'TOSS', 'TOSSES')];
-        if (bits.length) b.fx.float(bits.join(' '), clamp(x, 80, l.w - 80), y + 8, 27, '#FFFFFF', undefined, y - 70, 0.6, 0.55);
+        if (bits.length) this.float(bits.join(' '), clamp(x, 80, l.w - 80), y + 8, 27, '#FFFFFF', undefined, y - 70, 0.6, 0.55);
         return this.wait(160);
       }
       case 'crumbs': {
         if (ev.amount <= 0) return;
         const [x, y] = ev.at ? b.pipXY(ev.at) : [l.w / 2, l.by + l.side * 0.5];
         b.fx.crumbs(x, y, Math.min(9, 2 + ev.amount), P * 0.24);
-        if (ev.amount > 1 && ev.why !== 'cleared') b.fx.float(`+${ev.amount}`, x, y - 10, 21, '#FFE3BF');
+        if (ev.amount > 1 && ev.why !== 'cleared') this.float(`+${ev.amount}`, x, y - 10, 21, '#FFE3BF');
         return this.wait(30);
       }
       case 'ability': return this.ability(ev);
@@ -211,6 +212,7 @@ export class Player {
     }
   }
 
+  private float(...a: Parameters<Board['fx']['float']>) { const f = this.b.fx.float(...a); this.b.fx.dodge(f, f.text, this.b.l.by); return f; }
   private cheer() {
     const b = this.b, P = b.l.pitch;
     for (const g of b.sim.groups) if (!g.hand) { g.nodes.forEach((n, i) => { n.impT = 0.02 + (i % 7) * 0.03; n.impX = 0; n.impY = -P * 9; n.pulse = 0.8; }); const f = b.faces.faceOf(g); if (f) b.fx.sparks(f.x, f.y, 6, P * 0.3, 260); }
@@ -255,11 +257,13 @@ export class Player {
     const nodes = pips.map((p) => b.nodeAt(p));
     let cx = 0, cy = 0;
     for (const p of pips) { const [x, y] = b.pipXY(p); cx += x / n; cy += y / n; }
+    b.fx.hurry(b.l.w / 2, -40);
     const size = Math.min(54, 26 + Math.sqrt(n) * 3.4), f = b.fx.float('', clamp(cx, 50, b.l.w - 50), clamp(cy, b.l.by + 26, b.l.by + b.l.side - 26), size);
     f.held = true;
     const face = b.faces.faceOf(nodes.find((q) => q)?.group ?? null);
     b.faces.react(face, 'thrilled', 0.9);
     if (face && Math.hypot(face.x - f.x, face.y - f.y) < P * 2.2) { f.y = f.toY = face.y - P * 2.1 - face.r * P * 0.6; if (f.y < b.l.by - 6) f.y = face.y + P * 2.3; }
+    b.fx.dodge(f, `+${ev.points}`, b.l.by);
     let shown = 0, zings = 0;
     const light = (upTo: number) => {
       for (; shown < upTo; shown++) {
@@ -300,7 +304,7 @@ export class Player {
     b.fx.shake(0.75);
     for (const o of b.grid) if (o) { const dx = o.x - x, dy = o.y - y, d = Math.hypot(dx, dy); if (d < l.cell * 2.3) o.nodes.forEach((n) => { n.impT = 0.01 + d * 0.0003; n.impX = (dx / d) * 330 * (1 - d / (l.cell * 2.6)); n.impY = (dy / d) * 330 * (1 - d / (l.cell * 2.6)); }); }
     b.faces.list.forEach((f) => { if (!f.hand) b.faces.react(f, 'wow', 0.6); });
-    if (ev.points) b.fx.float(`+${ev.points}`, x, y, 40, '#FFFFFF', l.w / 2, -40, 0.45, 0.4).pop = 2;
+    if (ev.points) this.float(`+${ev.points}`, x, y, 40, '#FFFFFF', l.w / 2, -40, 0.45, 0.4).pop = 2;
     await this.wait(300);
   }
 

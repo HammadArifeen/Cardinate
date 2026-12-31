@@ -13,6 +13,10 @@ concurrency:
   group: oozle-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Repository variable: the public address of the game, used in shared links. Left empty, web shares its own address and the apps leave the link out.
+  VITE_SHARE_URL: ${{ vars.VITE_SHARE_URL }}
+
 defaults:
   run:
     working-directory: game
@@ -32,10 +36,23 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npm run build:single
+      - name: Check download sizes
+        run: |
+          js=$(cat dist/assets/*.js | gzip -9 | wc -c)
+          one=$(wc -c < dist-single/index.html)
+          echo "All scripts, gzipped: $js bytes. Single file: $one bytes."
+          test "$js" -le 220000 || { echo "::error::The scripts grew past 220 kB gzipped"; exit 1; }
+          test "$one" -le 1048576 || { echo "::error::The single-file build grew past 1 MB"; exit 1; }
       - uses: actions/upload-artifact@v7
         with:
           name: oozle-web
           path: game/dist
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oozle-single-file-preview
+          path: game/dist-single/index.html
           if-no-files-found: error
 
   android:
@@ -59,7 +76,8 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx cap sync android
-      - run: ./gradlew assembleDebug --no-daemon --stacktrace
+      # The bundle is the unsigned store build: compiled here so that a release never breaks unnoticed.
+      - run: ./gradlew assembleDebug bundleRelease --no-daemon --stacktrace
         working-directory: game/android
         env:
           OOZLE_BUILD: ${{ github.run_number }}
@@ -67,6 +85,11 @@ jobs:
         with:
           name: oozle-android-debug
           path: game/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oozle-android-release-unsigned
+          path: game/android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
 
   ios:

@@ -1,4 +1,5 @@
 import './art.css';
+import './rest';
 
 export { Oozling, OOZLING_COLORS } from './oozlings';
 export { Cleaner } from './cleaners';

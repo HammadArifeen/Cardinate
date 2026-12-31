@@ -1,4 +1,4 @@
-/** Stand-ins for ads and the store in the web build. Plain DOM on <dialog>, so they work on top of any screen. */
+/** Stand-ins for ads and the store in preview builds (VITE_DEMO_STORE=1). Never part of the public web build. Plain DOM on <dialog>, so they work on top of any screen. */
 import type { ProductId, RewardSpot } from '../contract/api';
 import { INK, WORLDS } from '../contract/theme';
 import { PRODUCTS } from './config';
@@ -60,8 +60,8 @@ const SPOT: Record<RewardSpot, string> = { revive: 'your revive', doubleGlobs: '
 /** Resolves true when it played to the end, false when closed early. */
 export function testAd(spot: RewardSpot | null, ms = 3000): Promise<boolean> {
   return new Promise((resolve) => {
-    const d = open('pf-ad', 'Test ad', `<span class="pf-tag">TEST MODE</span>
-      <div class="pf-card">${GOO}<h2>Ad would play here</h2><p>${spot ? `Watch to the end to earn ${SPOT[spot]}.` : 'A short break between runs.'}</p>
+    const d = open('pf-ad', 'Preview ad', `<span class="pf-tag">PREVIEW</span>
+      <div class="pf-card">${GOO}<h2>An ad plays here</h2><p>${spot ? `Watch to the end to earn ${SPOT[spot]}.` : 'A short break between runs.'}</p>
       <div class="pf-bar" style="--ms:${ms}ms"><i></i></div></div>
       <button class="pf-x" aria-label="${spot ? 'Close without the reward' : 'Close'}">${CROSS}</button>`);
     const end = (done: boolean) => { clearTimeout(timer); shut(d); resolve(done); };
@@ -74,8 +74,8 @@ export function testAd(spot: RewardSpot | null, ms = 3000): Promise<boolean> {
 export function testStore(id: ProductId): Promise<boolean> {
   return new Promise((resolve) => {
     const p = PRODUCTS[id];
-    const d = open('pf-sheet', `Test store: ${p.label}`, `<span class="pf-tag">TEST STORE</span><h2>${p.label}</h2><p class="pf-price">${p.testPrice}</p>
-      <p>This is a pretend purchase. No money moves.</p><button class="pf-btn go">Buy for pretend</button><button class="pf-btn">Not now</button>`);
+    const d = open('pf-sheet', `Preview store: ${p.label}`, `<span class="pf-tag">PREVIEW</span><h2>${p.label}</h2><p class="pf-price">${p.testPrice}</p>
+      <p>Preview: nothing is charged.</p><button class="pf-btn go">Buy for pretend</button><button class="pf-btn">Not now</button>`);
     const end = (ok: boolean) => { shut(d); resolve(ok); };
     const [buy, no] = d.querySelectorAll('button');
     buy.onclick = () => end(true);

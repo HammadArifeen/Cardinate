@@ -2,12 +2,13 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type { PassTier, Quest, Reward } from '../../contract/meta';
 import { Icon, Oozling } from '../../art';
-import { meta } from '../../meta';
+import { PASS_WARN_MS, meta, seasonNo } from '../../meta';
 import { WEEKLY_NEED, WEEKLY_REWARD } from '../../meta/economy';
 import { Bar, Btn, TopBar } from '../kit';
+import { demoStore, sells } from '../../platform';
 import { fmt, go, tap } from '../store';
-import { RewardArt, RewardClaim, Wallet, celebrate, me, midnight, questsReady, rewardText, span, useNow } from './shared';
-import { buyProduct, priceOf } from './Shop';
+import { RewardArt, RewardClaim, Wallet, celebrate, me, midnight, questsReady, really, rewardText, span, useNow } from './shared';
+import { buyProduct, passClosed, priceOf } from './Shop';
 
 const home = () => go('home');
 
@@ -61,7 +62,11 @@ function Cell({ t, prem }: { t: PassTier; prem: boolean }) {
 export function Pass() {
   const p = me(), at = meta.passTier(), now = useNow(60000), track = useRef<HTMLDivElement>(null), foot = useRef<HTMLDivElement>(null);
   const ready = meta.passTiers.flatMap((t) => [canTake(t, false) && [t.tier, false], canTake(t, true) && [t.tier, true]]).filter(Boolean) as [number, boolean][];
-  const pr = priceOf('pass');
+  // A build that sells nothing does not dangle a premium side either, unless it was bought elsewhere.
+  const pr = priceOf('pass'), two = sells || p.pass.premium, left = meta.seasonEnds() - now, soon = left <= PASS_WARN_MS, closed = passClosed();
+  const last = meta.passTiers[meta.passTiers.length - 1], prize = (two ? last.premium : null) ?? meta.passTiers.find((t) => t.free?.kind === 'skin')?.free ?? last.free!;
+  const inReach = meta.passTiers.filter((t) => t.tier <= at.tier && t.premium).length;
+  const deal = soon ? (inReach ? `You get ${inReach} ${inReach === 1 ? 'reward' : 'rewards'} now, plus the tiers you still reach.` : 'You get only the tiers you still reach.') : `Looks and pearls, no extra power. ${span(left)} left.`;
   useEffect(() => { const el = track.current?.querySelector<HTMLElement>(`[data-tier="${Math.max(1, at.tier)}"]`); if (el && track.current) track.current.scrollTop = el.offsetTop - 96; }, []);
   const takeAll = () => {
     const sum: Record<string, number> = {}; let special: Reward | null = null;
@@ -73,32 +78,36 @@ export function Pass() {
   const fill = (tier: number) => (tier <= at.tier ? 1 : tier === at.tier + 1 ? at.into / at.need : 0);
   return (
     <main class="screen enter h-pass">
-      <TopBar title="Splat Pass" onBack={home} right={<span class="pill"><Icon name="calendar" size={20} />{span(meta.seasonEnds() - now)}</span>} />
+      <TopBar title="Splat Pass" onBack={home} right={<span class={`pill ${soon ? 'light' : ''}`}><Icon name="calendar" size={20} />{soon ? `Ends in ${span(left)}` : `${Math.ceil(left / 86_400_000)} days left`}</span>} />
       <section class="h-pass-head">
-        <div class="h-pass-art"><RewardArt r={{ kind: 'skin', id: 'gold' }} size={102} /></div>
+        <div class="h-pass-art"><RewardArt r={really(prize)} size={102} /></div>
         <div class="grow">
-          <h2>{at.tier >= meta.passTiers.length ? 'All 30 tiers done' : `Tier ${at.tier}`}</h2>
+          <h2>{at.tier >= meta.passTiers.length ? 'All 30 tiers done' : <>Tier {at.tier}<small>Season {seasonNo(p.pass.season)}</small></>}</h2>
           <p>{at.tier >= meta.passTiers.length ? 'Nothing left to prove.' : `${at.need - at.into} to tier ${at.tier + 1}. Quests fill it fastest.`}</p>
           <Bar value={at.into} max={at.need} />
         </div>
       </section>
-      <div class="h-track-head"><span>Free</span><i /><span>Premium{!p.pass.premium && <Icon name="lock" size={15} />}</span></div>
-      <div class="h-track" ref={track}>
+      {two && <div class="h-track-head"><span>Free</span><i /><span>Premium{!p.pass.premium && <Icon name="lock" size={15} />}</span></div>}
+      <div class={`h-track ${two ? '' : 'one'}`} ref={track}>
         {meta.passTiers.map((t) => (
           <div key={t.tier} data-tier={t.tier} class={`h-tier ${t.tier <= at.tier ? 'on' : ''}`}>
             <Cell t={t} prem={false} />
             <div class="h-pipe" style={{ '--f': fill(t.tier) }}><i /><b class="num">{t.tier}</b></div>
-            <Cell t={t} prem />
+            {two && <Cell t={t} prem />}
           </div>
         ))}
-        <p class="h-track-end">Season ends {new Date(meta.seasonEnds() - 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}. Rewards you earned but forgot are paid out then.</p>
+        <p class="h-track-end">Season ends {new Date(meta.seasonEnds() - 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}. Rewards you earned but forgot are paid out then.{meta.passTiers.some((t) => [t.free, two ? t.premium : null].some((r) => r && really(r) !== r)) && ' A goo you already own pays pearls instead.'}</p>
       </div>
       <footer class="h-foot" ref={foot}>
+        {two && !p.pass.premium && soon && pr && <p class="h-notice h-soon"><Icon name="calendar" size={24} /><span>{closed
+          ? <><b>This season is nearly over.</b> Premium is not on sale any more. The next one opens in {span(left)}.</>
+          : <><b>Only {span(left)} left in this season.</b> {deal}</>}</span></p>}
         {ready.length > 0 ? <Btn wide size="big" onClick={takeAll}>{ready.length === 1 ? 'Take your reward' : `Take all ${ready.length} rewards`}</Btn>
           : p.pass.premium ? <p class="h-foot-note"><Icon name="check" size={22} />Premium is on for this season</p>
-          : pr ? <Btn wide size="big" onClick={() => void buyProduct('pass')} sub="Looks and pearls. No extra power.">Open premium, {pr}</Btn>
+          : !two || (pr && closed) ? null
+          : pr ? <Btn wide size="big" onClick={() => void buyProduct('pass')} sub={demoStore ? 'Preview: nothing is charged' : soon ? undefined : deal}>Open premium, {pr}</Btn>
           : <p class="h-foot-note">Store unavailable right now</p>}
-        {ready.length > 0 && !p.pass.premium && pr && <button type="button" class="h-textbtn" onClick={tap(() => void buyProduct('pass'), 'buy')}>Open the premium side, {pr}</button>}
+        {ready.length > 0 && !p.pass.premium && pr && !closed && <button type="button" class="h-textbtn" onClick={tap(() => void buyProduct('pass'), 'buy')}>Open the premium side, {pr}</button>}
       </footer>
     </main>
   );

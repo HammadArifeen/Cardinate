@@ -5,8 +5,9 @@
   --goo: #ff3d8b; --goo-dark: #c4125c; --goo-light: #ff9cc4; --on-bg: #eaf6ef; --on-goo: #fff;
   --display: 'Bagel Fat One', system-ui, sans-serif; --text: 'Gabarito Variable', system-ui, sans-serif;
   --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
-  --spring: linear(0, .36 12%, .87 27%, 1.09 38%, 1.12 45%, 1.05 58%, .985 72%, .995 86%, 1);
+  --spring: cubic-bezier(.3, 1.5, .5, 1);
 }
+@supports (transition-timing-function: linear(0, 1)) { :root { --spring: linear(0, .36 12%, .87 27%, 1.09 38%, 1.12 45%, 1.05 58%, .985 72%, .995 86%, 1); } }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body, #app { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
 body { background: var(--bg-deep); color: var(--on-bg); font: 500 16px/1.35 var(--text); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
@@ -72,7 +73,7 @@ button.card:active { transform: scale(1.02, .95); transition-duration: .05s; }
 .scrim { position: absolute; inset: 0; background: color-mix(in srgb, var(--ink) 72%, transparent); z-index: 40; animation: fade .18s; }
 .sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 41; max-height: 88%; overflow-y: auto; scrollbar-width: none; background: var(--tile); color: var(--ink); border-radius: 32px 32px 0 0; padding: 22px 18px calc(var(--sb) + 20px); animation: sheet-in .42s var(--spring); }
 .sheet::-webkit-scrollbar { display: none; }
-.modal { position: absolute; inset: 0; z-index: 41; display: grid; place-items: center; padding: 22px; pointer-events: none; }
+.modal { position: absolute; inset: 0; z-index: 41; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 22px; pointer-events: none; }
 .modal > * { pointer-events: auto; width: 100%; animation: pop-in .42s var(--spring); }
 @keyframes fade { from { opacity: 0; } } @keyframes sheet-in { from { transform: translateY(100%); } } @keyframes pop-in { from { transform: scale(.7); opacity: 0; } }
 .pop-in { animation: pop-in .45s var(--spring) backwards; }
@@ -91,3 +92,6 @@ button.card:active { transform: scale(1.02, .95); transition-duration: .05s; }
 @media (max-height: 640px) { .btn { min-height: 50px; } .btn.big { min-height: 58px; font-size: 23px; } }
 .tabs button { min-height: 44px; }
 .bar > i[style*='width: 0%'] { display: none; }
+
+/* Nobody has touched the screen for a while (src/art/rest.ts): endless loops hold still too. */
+.oz-rest .frame :is(.h-claim, .h-ooze, .h-chest, .h-chest *, .rn-tube, .rn-ooz-art, .rn-machine .bub) { animation-play-state: paused; }

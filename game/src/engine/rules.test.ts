@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Tile } from '../contract/types';
-import { CASCADE_LIMIT, FIZZ_POINTS, FOAM_PLAYS, SLICK_POP, TIERS } from './balance';
+import { FIZZ_POINTS, FOAM_PLAYS, SLICK_POP, TIERS } from './balance';
 import { cellIndex } from './grid';
 import { engine } from './index';
 import { act, at, config, find, FULL, newRun, pip, scene, tile } from './testkit';
@@ -106,13 +106,6 @@ describe('special tiles', () => {
   it('sparks at +2', () => {
     expect(find(play(tile('... ... ...', 'spark', [1]), { '3,2': LEFT }).events, 'score')).toMatchObject([{ mult: 3 }]);
   });
-  it('slips after the cascade limit and keeps the score', () => {
-    const s = scene({ board: { '3,2': tile('... ... ...', 'spark', [3, 2]), '3,3': tile(FULL) }, hand: [tile('... ... ...', 'spark', [1])] });
-    const r = act(s, { t: 'place', hand: 0, cell: { cx: 2, cy: 2 } });
-    expect(find(r.events, 'slipped')).toHaveLength(1);
-    expect(find(r.events, 'activate')).toHaveLength(CASCADE_LIMIT);
-    expect(r.state.stage.score).toBeGreaterThan(9);
-  });
 });
 
 describe('pop', () => {
@@ -203,6 +196,18 @@ describe('hand, tosses and the end of a stage', () => {
     expect(c.stage).toMatchObject({ status: 'playing', plays: 3, pops: 1, revived: true });
     const d = act(c, { t: 'giveUp' }).state;
     expect(d.phase).toEqual({ t: 'over', won: false });
+  });
+  it('giving up when out of plays still offers the revive; giving up earlier does not', () => {
+    const s = scene({ board: { '2,2': LEFT }, hand: [LEFT] });
+    expect(act(s, { t: 'giveUp' }).state.phase).toEqual({ t: 'over', won: false });
+    s.stage.plays = 0;
+    const r = act(s, { t: 'giveUp' });
+    expect(find(r.events, 'failed')).toEqual([{ e: 'failed', canRevive: true }]);
+    expect(r.state).toMatchObject({ phase: { t: 'stage' }, stage: { status: 'failed' } });
+    expect(act(r.state, { t: 'finish' }).state.phase).toEqual({ t: 'over', won: false });
+    const again = act(r.state, { t: 'revive' }).state;
+    again.stage.plays = 0;
+    expect(act(again, { t: 'giveUp' }).state.phase).toEqual({ t: 'over', won: false });
   });
   it('waits for a ready ability that could still score', () => {
     const s = scene({ hand: [LEFT], run: { companion: 'gulp' } });

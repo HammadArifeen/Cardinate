@@ -1,10 +1,12 @@
 import type { PlatformApi, ProductId } from '../contract/api';
 import { track } from './analytics';
 import { canvasBlob, withUrl } from './canvas';
-import { PRODUCTS, PRODUCT_IDS } from './config';
+import { PRODUCTS, PRODUCT_IDS, restorable } from './config';
+import { DEMO_STORE } from './demo';
 import { back, launchParams, onLaunchParams, openLink, paused, resumed, setActive } from './lifecycle';
-import { testAd, testStore } from './overlays';
+import { wireHistory } from './history';
 import { installPwa } from './pwa';
+import { installUpright } from './upright';
 
 const memory = new Map<string, string>();
 /** localStorage, or plain memory where it is blocked or full. */
@@ -59,7 +61,15 @@ const OWNED = 'platform.test_purchases';
 async function owned(): Promise<ProductId[]> {
   try { return (JSON.parse((await webStorage.get(OWNED)) ?? '[]') as ProductId[]).filter((p) => PRODUCT_IDS.includes(p)); } catch { return []; }
 }
+/** Spelled out here so that a public build drops the whole file, not just the calls. */
+const overlays = () => (import.meta.env.VITE_DEMO_STORE === '1' ? import('./overlays') : Promise.reject(new Error('no demo store')));
 let selling = false, showing = false;
+/** Plays the stand-in ad. Only preview builds contain it. */
+async function demoAd(spot: Parameters<PlatformApi['ads']['showRewarded']>[0] | null): Promise<boolean> {
+  if (!DEMO_STORE || showing) return false;
+  showing = true;
+  try { return await (await overlays()).testAd(spot); } catch { return false; } finally { showing = false; }
+}
 
 export const web: PlatformApi = {
   native: false,
@@ -68,6 +78,8 @@ export const web: PlatformApi = {
     document.addEventListener('visibilitychange', () => setActive(!document.hidden));
     window.addEventListener('pagehide', () => setActive(false));
     window.addEventListener('pageshow', () => setActive(!document.hidden));
+    wireHistory();
+    installUpright();
     installPwa();
   },
   haptic(k) { if (hapticsOn) try { navigator.vibrate?.(PULSE[k]); } catch { /* unsupported */ } },
@@ -75,33 +87,26 @@ export const web: PlatformApi = {
   storage: webStorage,
   share,
   ads: {
-    rewardedReady: () => true,
-    async showRewarded(spot) {
-      if (showing) return false;
-      showing = true;
-      try { const ok = await testAd(spot); track('ad_rewarded', { spot, earned: ok }); return ok; } finally { showing = false; }
-    },
-    async showInterstitial() {
-      if (showing) return;
-      showing = true;
-      try { await testAd(null); track('ad_interstitial'); } finally { showing = false; }
-    },
+    rewardedReady: () => DEMO_STORE,
+    async showRewarded(spot) { const earned = await demoAd(spot); if (DEMO_STORE) track('ad_rewarded', { spot, earned }); return earned; },
+    async showInterstitial() { await demoAd(null); if (DEMO_STORE) track('ad_interstitial'); },
   },
   iap: {
-    price: (id) => PRODUCTS[id].testPrice,
+    price: (id) => (DEMO_STORE ? PRODUCTS[id].testPrice : null),
     async buy(id) {
+      if (!DEMO_STORE) return 'failed';
       if (selling) return 'cancelled';
       selling = true;
       try {
-        const ok = await testStore(id);
+        const ok = await (await overlays()).testStore(id);
         track('iap', { id, result: ok ? 'ok' : 'cancelled' });
         if (!ok) return 'cancelled';
         const have = await owned();
-        if (PRODUCTS[id].permanent && !have.includes(id)) await webStorage.set(OWNED, JSON.stringify([...have, id]));
+        if (!have.includes(id)) await webStorage.set(OWNED, JSON.stringify([...have, id]));
         return 'ok';
-      } finally { selling = false; }
+      } catch { return 'failed'; } finally { selling = false; }
     },
-    restore: owned,
+    restore: async () => (DEMO_STORE ? restorable(await owned()) : []),
   },
   // Web pages cannot schedule a local notification for later, so the feature reports itself off.
   notifications: { request: async () => false, schedule: async () => {}, cancelAll: async () => {} },

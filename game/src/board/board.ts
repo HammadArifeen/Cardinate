@@ -1,21 +1,27 @@
 /** View state, frame loop and drawing of the board. Input lives in input.ts, event playback in playback.ts. */
 import type { BoardApi, BoardOpts } from '../contract/api';
-import type { Cell, CleanerIntent, GameEvent, PipPos, RunState, StageState, TargetMode, Tile } from '../contract/types';
+import type { Cell, CleanerIntent, GameEvent, PipPos, PopPreview, RunState, StageState, TargetMode, Tile } from '../contract/types';
 import { INK, WORLDS, SKINS, type GooSkin, type WorldTheme } from '../contract/theme';
 import * as art from './art';
 import type { G, Mood } from './art';
 import { Faces, type Face } from './faces';
 import { Fx } from './fx';
 import { Goo, type GooColours, type Slab } from './goo';
+import { pickSide, spotOn } from './bubble';
 import { Input } from './input';
 import { cellX, cellY, computeLayout, handSlotX, handTileScale, type Layout } from './layout';
 import { Player } from './playback';
+import { Quality } from './quality';
 import { Actor, Sim, type Node } from './sim';
 import { TAU, Timeline, chase, clamp, lerp, mix, outBack, rgb } from './util';
 
 export type Targeting = { mode: TargetMode; cells: Cell[]; pips: PipPos[]; hand: number[] };
 export type Hint = Parameters<BoardApi['hint']>[0];
 export interface Prop { draw(g: G): void }
+/** An untouched board breathes at 30 frames a second, dozes at 12 after a while, and then stops until something happens. */
+const DOZE_AFTER = 4000, STOP_AFTER = 20_000, BREATHE = 33, DOZE = 83;
+/** size the share card asks for */
+const SHOT = 720;
 export const cellIndex = (c: Cell) => c.cy * 5 + c.cx;
 
 export class Board {
@@ -51,14 +57,16 @@ export class Board {
   mood: Mood | null = null;
   private scaredNodes = new Set<Node>();
   time = 0; freeze = 0; calm = false; enabled = true;
-  private raf = 0; private last = 0; private dirty = true; private sig = 0; private dead = false;
+  private raf = 0; private nap: ReturnType<typeof setTimeout> | undefined; private last = 0; private quiet = 0; private paused = false; private dirty = true; private sig = 0; private dead = false;
   private sprites = new Map<string, HTMLCanvasElement>();
   private ro: ResizeObserver;
   /** rolling cost of one frame in ms, for the harness */
   cost = 0;
   private slabObj: Slab = { sprite: this.base, x: 0, y: 0, size: 0, rot: 0, under: false };
   private shift: [number, number] = [0, 0];
-  private slow = 0; private res = 1;
+  private quality = new Quality(); private stage = -1;
+  /** share picture taken ahead of the pop, so the burst itself does not stall */
+  private shot: HTMLCanvasElement | null = null; private shotAsked = 0; private popping = 0; private shotBest = 0;
 
   constructor(readonly host: HTMLElement, readonly opts: BoardOpts, force2d = false) {
     host.style.touchAction = 'none'; host.style.userSelect = 'none'; host.style.setProperty('-webkit-user-select', 'none'); host.style.setProperty('-webkit-touch-callout', 'none');
@@ -76,15 +84,21 @@ export class Board {
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(host);
     document.addEventListener('visibilitychange', this.onVisible);
+    document.addEventListener('pointerdown', this.stir, true);
     void document.fonts.load(`24px ${art.FONT.split(',')[0]}`).then(() => this.wake());
     this.wake();
   }
-  private onVisible = () => { if (!document.hidden) { this.last = 0; this.wake(); } };
+  private onVisible = () => { if (document.hidden) this.input.away(); else { this.last = 0; this.wake(); } };
+  /** any touch on the screen, on the board or not, brings the goo back to life */
+  private stir = () => { this.quiet = 0; this.wake(); };
+  /** something opaque lies on top: finish what is playing, then stop drawing */
+  setPaused(on: boolean) { this.paused = on; this.stir(); }
   destroy() {
     this.dead = true;
-    cancelAnimationFrame(this.raf);
+    cancelAnimationFrame(this.raf); clearTimeout(this.nap); clearTimeout(this.shotAsked);
     this.ro.disconnect(); this.input.destroy(); this.goo.destroy();
     document.removeEventListener('visibilitychange', this.onVisible);
+    document.removeEventListener('pointerdown', this.stir, true);
     this.wrap.remove();
   }
 
@@ -124,7 +138,15 @@ export class Board {
   }
   wake(dirty = false) {
     if (dirty) this.dirty = true;
-    if (!this.raf && !this.dead) { this.last = 0; this.raf = requestAnimationFrame(this.frame); }
+    if (this.raf || this.dead) return;
+    clearTimeout(this.nap); this.nap = undefined;
+    this.last = 0; this.raf = requestAnimationFrame(this.frame);
+  }
+  /** Draws again in about `ms`; 0 = with the next screen refresh. */
+  private again(ms: number) {
+    if (this.raf || this.nap !== undefined) return;
+    const go = () => { this.nap = undefined; this.raf = requestAnimationFrame(this.frame); };
+    if (ms > 0) this.nap = setTimeout(go, ms - 12); else go();
   }
 
   /* ------------------------------------------------------------ mirror */
@@ -145,7 +167,17 @@ export class Board {
   nodeAt(p: PipPos): Node | null { return this.grid[((p.gy / 3) | 0) * 5 + ((p.gx / 3) | 0)]?.nodes[(p.gy % 3) * 3 + (p.gx % 3)] ?? null; }
   pipXY(p: PipPos): [number, number] { return [this.l.bx + (p.gx + 0.5) * this.l.pitch, this.l.by + (p.gy + 0.5) * this.l.pitch]; }
 
+  /** Playback is over: every tile sits exactly where touches expect it, even if the board changed size on the way. */
+  rest() {
+    this.grid.forEach((a, i) => {
+      if (!a || a.held) return;
+      const [x, y] = this.home(i);
+      a.cell = i; a.x = x; a.y = y; a.s = a.sx = a.sy = 1; a.rot = 0;
+    });
+    this.wake(true);
+  }
   hardSync(s: StageState) {
+    if (s.index !== this.stage) { if (s.index < this.stage) this.shotBest = 0; this.stage = s.index; this.quality.retry(); }
     this.sim.reset(); this.faces.list.length = 0; this.props.length = 0;
     this.grid = s.board.map((t, i) => {
       if (!t) return null;
@@ -189,7 +221,11 @@ export class Board {
     this.wake();
   }
   cue: BoardOpts['onCue'] = (c) => { try { this.opts.onCue(c); } catch (e) { console.error(e); } };
-  emit(ev: GameEvent) { try { this.opts.onEvent(ev); } catch (e) { console.error(e); } }
+  emit(ev: GameEvent) {
+    this.popping = ev.e === 'pop' ? ev.points : 0;
+    try { this.opts.onEvent(ev); } catch (e) { console.error(e); }
+    if (this.popping) { this.popping = 0; this.shot = null; }
+  }
 
   /* ------------------------------------------------------------ frame */
   private moodOf = (f: Face): Mood => {
@@ -204,14 +240,11 @@ export class Board {
   private frame = (now: number) => {
     this.raf = 0;
     if (this.dead) return;
-    const lively = this.tl.active || this.fx.active || this.input.active || this.player.running || this.targeting !== null || this.sim.motion > 60;
-    if (this.last && !lively && now - this.last < 30) { this.raf = requestAnimationFrame(this.frame); return; } // idle at half rate
+    const lively = this.tl.active || this.fx.active || this.input.active || this.player.running || this.sim.motion > 60;
     const raw = this.last ? now - this.last : 16, real = Math.min(50, raw);
     this.last = now;
-    if (lively && this.goo.accelerated) { // drop goo resolution on slow GPUs before dropping frames
-      this.slow = lerp(this.slow, raw, 0.04);
-      if (this.slow > 27 && this.res > 0.6) { this.res -= 0.15; this.slow = 16; }
-    }
+    this.quiet = lively ? 0 : this.quiet + raw;
+    if (lively && this.last && this.goo.accelerated) this.quality.feed(raw);
     const t0 = performance.now();
     let dt = real / 1000;
     if (this.freeze > 0) { this.freeze -= real; dt = 0; }
@@ -229,8 +262,12 @@ export class Board {
     if (this.hintAt) this.hintT += dt;
     this.draw(false);
     this.cost = lerp(this.cost, performance.now() - t0, 0.05);
-    const alive = !this.calm || lively || fades || this.hintAt || this.sim.motion > 1 || this.faces.list.some((f) => f.into || f.dying || f.bump > 0) || this.fx.staining;
-    if (alive && !this.raf) this.raf = requestAnimationFrame(this.frame); else if (!alive) this.last = 0;
+    const busy = fades || this.sim.motion > 1 || this.fx.staining || this.faces.list.some((f) => f.into || f.dying || f.bump > 0 || f.blink > 0);
+    const covered = this.paused || (!this.player.running && !!this.latest && this.latest.phase.t !== 'stage');
+    if (lively) this.again(0);
+    else if (busy || (!covered && (this.hintAt || this.targeting))) this.again(BREATHE);
+    else if (covered || this.calm || this.quiet > STOP_AFTER) this.last = 0;
+    else this.again(this.quiet > DOZE_AFTER ? DOZE : BREATHE);
   };
   private poseHand(dt: number) {
     for (let i = 0; i < this.slots.length; i++) {
@@ -286,7 +323,7 @@ export class Board {
       slab.sprite = this.sprite(a.tile); slab.x = a.x; slab.y = a.y; slab.rot = a.rot; slab.size = l.cell * a.s; slab.under = !a.over;
       this.shift[0] = a.x; this.shift[1] = a.y;
     }
-    this.goo.draw({ sim: this.sim, layout: l, scale: l.dpr * this.res, time: this.calm ? 3 : this.time, slab, shift: this.shift });
+    this.goo.draw({ sim: this.sim, layout: l, scale: l.dpr * this.quality.scale, time: this.calm ? 3 : this.time, slab, shift: this.shift });
     this.drawLiving(slab);
     const t = this.fx.trauma, q = Math.min(17, t * t * 11) * Math.max(0, 1 - this.fx.flood * 2.5);
     this.wrap.style.transform = t > 0.01 ? `translate(${(Math.sin(this.time * 71) * q).toFixed(1)}px,${(Math.cos(this.time * 83) * q).toFixed(1)}px) rotate(${(Math.sin(this.time * 59) * q * 0.06).toFixed(2)}deg)` : '';
@@ -455,27 +492,46 @@ export class Board {
       g.strokeStyle = mix(this.col.goo, '#FFFFFF', 0.55); g.lineWidth = 7; g.beginPath(); g.arc(c.x, c.y, R, -TAU / 4, -TAU / 4 + TAU * k); g.stroke();
       if (k >= 1) { const q = 0.5 + 0.5 * Math.sin(this.time * 18); g.strokeStyle = '#FFFFFF'; g.lineWidth = 4 + 3 * q; g.beginPath(); g.arc(c.x, c.y, R + 7 + 3 * q, 0, TAU); g.stroke(); }
     }
-    if (b && b.k > 0) {
-      const full = c && c.t >= 1;
-      art.drawBubble(g, b.x, b.y, outBack(clamp(b.k)), b.big, b.small, { x0: 6, x1: l.w - 6, y0: -l.bleed + 4 }, full ? { fill: this.col.goo, text: '#FFFFFF', sub: '#FFFFFF' } : { fill: INK, text: '#FFFFFF', sub: this.col.light }, full ? 28 : 24);
+    if (b.k > 0) {
+      const full = c && c.t >= 1, fs = full ? 28 : 24, [w, h] = art.bubbleSize(g, b.big, b.small, fs), room = { x: 6, y: 2, w: l.w - 12, h: l.trayY + l.trayH - 2 };
+      if (b.side < 0) b.side = pickSide(w, h, b, room);
+      art.drawBubble(g, spotOn(b.side, w, h, b, room), w, h, outBack(clamp(b.k)), b.big, b.small, full ? { fill: this.col.goo, text: '#FFFFFF', sub: '#FFFFFF' } : { fill: INK, text: '#FFFFFF', sub: this.col.light }, fs);
     }
   }
 
+  /** A big pop is charging: take its picture in a spare moment of the hold. */
+  prepareShot(p: PopPreview) {
+    this.shot = null; clearTimeout(this.shotAsked);
+    if (p.group.size < 10 || p.points <= this.shotBest) return;
+    const held = this.input.charge;
+    this.shotAsked = window.setTimeout(() => { if (!this.dead && this.input.charge === held) this.shot = this.capture(SHOT); }, 50);
+  }
   snapshot(size: number): HTMLCanvasElement {
-    const l = this.l, m = 7, side = l.side + m * 2, k = size / side, out = document.createElement('canvas');
+    const ready = this.shot;
+    if (this.popping) this.shotBest = this.popping;
+    if (!this.popping || !ready || size !== SHOT) return this.capture(size);
+    this.shot = null;
+    return ready;
+  }
+  private capture(size: number): HTMLCanvasElement {
+    const l = this.l, m = 7, side = l.side + m * 2, x = l.bx - m, y = l.by - m, k = size / side, out = document.createElement('canvas');
     out.width = out.height = Math.round(size);
     const g = out.getContext('2d')!;
-    g.setTransform(k, 0, 0, k, -(l.bx - m) * k, -(l.by - m) * k);
-    art.drawBase(g, l.bx, l.by, l.side, this.theme);
-    const tiles = this.grid.filter((a): a is Actor => !!a && a.shown);
-    for (const a of tiles) { g.save(); g.translate(...this.home(a.cell)); art.drawTile(g, l.cell, this.theme, a.tile); g.restore(); }
-    const gk = Math.min(3, k);
+    g.setTransform(k, 0, 0, k, -x * k, -y * k);
+    const lay = (c: HTMLCanvasElement, s: number) => g.drawImage(c, x * s, (y + l.bleed) * s, side * s, side * s, x, y, side, side);
+    if (l.dpr >= k * 0.7) { // what is on screen is sharp enough
+      if (this.dirty) this.drawPorcelain();
+      lay(this.porcelain, l.dpr);
+    } else {
+      art.drawBase(g, l.bx, l.by, l.side, this.theme);
+      for (const a of this.grid) if (a?.shown) { g.save(); g.translate(...this.home(a.cell)); art.drawTile(g, l.cell, this.theme, a.tile); g.restore(); }
+    }
+    const gk = l.dpr >= k * 0.7 ? l.dpr * this.quality.scale : Math.min(3, k);
     this.goo.draw({ sim: this.sim, layout: l, scale: gk, time: this.time, slab: null, shift: this.shift });
-    g.drawImage(this.goo.active.canvas, (l.bx - m) * gk, (l.by - m + l.bleed) * gk, side * gk, side * gk, l.bx - m, l.by - m, side, side);
-    g.save(); g.beginPath(); g.rect(l.bx - m, l.by - m, side, side); g.clip();
+    lay(this.goo.active.canvas, gk);
+    g.save(); g.beginPath(); g.rect(x, y, side, side); g.clip();
     this.drawMarks(g, false); this.faces.draw(g, l.pitch, this.time, this.col.dark, this.col.goo, this.line, false); g.restore();
     this.wake(true);
     return out;
   }
 }
-

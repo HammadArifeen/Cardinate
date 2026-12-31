@@ -1,5 +1,5 @@
 import type { Dir, Group, Pip, PipPos, RunState, Tile } from '../contract/types';
-import { BOARD, CASCADE_LIMIT, CASCADE_MULT_CAP, FIZZ_POINTS, M, STRETCHY_LIMIT } from './balance';
+import { BOARD, CASCADE_LIMIT, CASCADE_MULT_CAP, FIZZ_POINTS, M, OOZE_CAP, SLIP_STEPS, STRETCHY_OOZES } from './balance';
 import { addCrumbs, addScore, cellByUid, emit, hurtCleaner, toDiscard, type Ctx } from './ctx';
 import { ALL_DIRS, cellAt, Grid, neighbours, pipCell, pipIndex, pipPos, step } from './grid';
 import { mut } from './mutations';
@@ -120,10 +120,11 @@ function blowTile(c: Ctx, uid: number, mult: number, queue: QueueItem[]): void {
   }
 }
 
-/** A tile that was spun, shoved or slurped may gain a Zing. */
-function zingUp(c: Ctx, uid: number, id: 'roller' | 'pusher' | 'puller'): void {
+/** A tile that was spun, shoved or slurped, by anyone, may gain a Zing. Tiles pushed off the board are past caring. */
+export function zingUp(c: Ctx, uid: number, id: 'roller' | 'pusher' | 'puller'): void {
   if (!mut(c.s, id)) return;
   const cell = cellByUid(c.s.stage, uid);
+  if (cell < 0) return;
   const i = upgradePip(c.s, c.s.stage.board[cell]!, 2);
   if (i >= 0) emit(c, { e: 'pipSet', at: pipPos(cell, i), pip: 2, why: 'mutation' });
 }
@@ -210,12 +211,15 @@ export function moveTiles(c: Ctx, moves: { from: number; to: number }[], why: 's
   return tiles.map((t) => t.uid);
 }
 
-/** Drain the queue. `factor` multiplies every score (lefthandpath). */
+export const oozeCap = (s: RunState): number => OOZE_CAP + (mut(s, 'stretchy') ? STRETCHY_OOZES : 0);
+
+/** Drain the queue. `factor` multiplies every score (lefthandpath). A tile that has oozed its fill sits the rest out. */
 export function resolve(c: Ctx, queue: QueueItem[], factor = 1): void {
   const { s } = c;
   const st = s.stage;
-  const limit = CASCADE_LIMIT + (mut(s, 'stretchy') ? STRETCHY_LIMIT : 0);
-  let steps = 0;
+  const cap = oozeCap(s);
+  const oozed = new Map<number, number>();
+  let steps = 0, spent = false;
   for (let item = queue.shift(); item; item = queue.shift()) {
     if (item.t === 'blow') {
       blowTile(c, item.uid, item.mult, queue);
@@ -223,10 +227,12 @@ export function resolve(c: Ctx, queue: QueueItem[], factor = 1): void {
     }
     const cell = cellByUid(st, item.uid);
     if (cell < 0) continue;
-    if (steps >= limit) {
-      emit(c, { e: 'slipped' });
-      return;
+    const times = oozed.get(item.uid) ?? 0;
+    if (times >= cap || steps >= CASCADE_LIMIT) {
+      spent = true;
+      continue;
     }
+    oozed.set(item.uid, times + 1);
     const tile = st.board[cell]!;
     const base = item.mult + cellBonus(s, cell);
     emit(c, { e: 'activate', cell: cellAt(cell), mult: base * factor, step: steps });
@@ -245,6 +251,7 @@ export function resolve(c: Ctx, queue: QueueItem[], factor = 1): void {
     if (tile.kind !== 'plain') runSpecial(c, cell, tile, item.mult, queue);
     steps++;
   }
+  if (spent && steps >= SLIP_STEPS) emit(c, { e: 'slipped' });
 }
 
 export const activation = (t: Tile, mult: number): QueueItem => ({ t: 'act', uid: t.uid, mult });

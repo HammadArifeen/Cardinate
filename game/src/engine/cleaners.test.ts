@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { CleanerId, CleanerIntent, RunState, Tile } from '../contract/types';
-import { CLEANER_PERIOD, FOAM_PLAYS, SPONGE_PIPS } from './balance';
+import { CLEANER_PERIOD, FIRST_BOSSES, FOAM_CELLS, FOAM_PLAYS, GENTLE, SPONGE_PIPS, STAGES_PER_WORLD } from './balance';
 import { intentValid, POWERS } from './cleaners';
 import { cellIndex } from './grid';
 import { engine } from './index';
-import { act, at, find, FULL, pip, scene, tile } from './testkit';
+import { act, at, find, FULL, newRun, pip, scene, tile } from './testkit';
 
 const GOO = tile('... XXX ...');
 /** Board with a cleaner about to move; one play at 4,4 makes it happen. */
 function facing(id: CleanerId, intent: Partial<CleanerIntent>, board: Record<string, Tile> = { '2,2': GOO, '3,2': GOO }, inPlays = 1): RunState {
   const s = scene({ board, hand: [tile('... .X. ...'), GOO, GOO] });
+  s.stage.index = STAGES_PER_WORLD; // world 2: full strength
   s.stage.cleaner = { id, mini: false, frozen: 0, intent: { power: id, inPlays, ...intent } };
   return s;
 }
@@ -96,6 +97,38 @@ describe('cleaners', () => {
     expect(intent.inPlays).toBe(2);
     expect(intent.pips!.every((p) => p.gx < 3 && p.gy < 3)).toBe(true);
     expect(find(r.events, 'cleanerIntent')).toHaveLength(1);
+  });
+  it('Big Soak and Spritz take smaller bites in world 1, for bosses, minis and re-marks alike', () => {
+    for (const index of [0, STAGES_PER_WORLD]) {
+      const soak = facing('sponge', { pips: [] }), foam = facing('spritz', { cells: [] });
+      for (const s of [soak, foam]) s.stage.index = index;
+      const next = (s: RunState) => act(s, { t: 'place', hand: 0, cell: { cx: 4, cy: 4 } }).state;
+      const [a, b] = [next(soak), next(foam)];
+      expect(a.stage.cleaner!.intent!.pips).toHaveLength(index ? SPONGE_PIPS : GENTLE.spongePips);
+      expect(b.stage.cleaner!.intent!.cells).toHaveLength(index ? FOAM_CELLS : GENTLE.foamCells);
+    }
+  });
+  it('only gentle ones guard world 1, and every one of them turns up', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 80; i++) {
+      const s = newRun(`boss${i}`);
+      s.stage.index = STAGES_PER_WORLD - 2;
+      s.phase = { t: 'lab' };
+      seen.add(act(s, { t: 'labSkip' }).state.stage.cleaner!.id);
+    }
+    expect([...seen].sort()).toEqual([...FIRST_BOSSES].sort());
+  });
+  it('Miss Feather misses when her cell is filled in time, whether boss, mini or on loan to the Inspector', () => {
+    for (const [id, mini, inPlays] of [['feather', false, 1], ['feather', true, 2], ['inspector', false, 2]] as const) {
+      const s = facing(id, { power: 'feather', cells: [{ cx: 1, cy: 2 }] }, undefined, inPlays);
+      s.stage.cleaner!.mini = mini;
+      Object.assign(s.x, { inspectorA: POWERS.indexOf('feather'), inspectorB: POWERS.indexOf('plunger'), inspectorTurn: 0 });
+      const r = act(s, { t: 'place', hand: 0, cell: { cx: 1, cy: 2 } });
+      expect(find(r.events, 'tileAdd'), id).toHaveLength(0);
+      const next = r.state.stage.cleaner!.intent!;
+      expect(next.inPlays).toBe(CLEANER_PERIOD[id] + (mini ? 1 : 0)); // a full wait, not the rest of the old one
+      if (id === 'inspector') expect(next.power).toBe('plunger');
+    }
   });
   it('jumbles the hand under Tumbles', () => {
     const s = facing('tumbles', { cells: [{ cx: 2, cy: 2 }, { cx: 3, cy: 2 }] });

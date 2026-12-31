@@ -137,7 +137,7 @@ const MISHAPS: Mishap[] = [
     choices: [
       {
         id: 'swap', label: 'Swap a tile to make peace', detail: 'Your weakest tile becomes a bigger one',
-        run: (c, q) => { const t = weakest(c.s); drop(c.s, t); const n = randomPlain(c.s, Math.min(1, q + 0.45)); c.s.deck.push(n); return { text: `Out goes the ${name(t)}, in comes a ${name(n)}. Good fences, good goo.` }; },
+        run: (c, q) => { const t = weakest(c.s); drop(c.s, t); const n = randomPlain(c.s, q + 0.45); while (pipCount(n) <= pipCount(t) && addPip(c.s, n) >= 0); c.s.deck.push(n); return { text: `Out goes the ${name(t)}, in comes a ${name(n)}. Good fences, good goo.` }; },
       },
       { id: 'out', label: 'Pretend to be out', detail: '+3 crumbs', run: crumbs(3, 'You hold your breath. You do not have breath. Three crumbs anyway.') },
     ],
@@ -184,5 +184,5 @@ export function chooseMishap(c: Ctx, eventId: string, optionId: string, quality:
   const o = MISHAPS.find((m) => m.id === eventId)?.choices.find((x) => x.id === optionId);
   if (!o || toOption(c.s, o).disabled) return null;
   if (o.price) addCrumbs(c, -o.price, 'event');
-  return o.run(c, Math.min(1, quality + mut(c.s, 'lucky') * 0.1));
+  return o.run(c, quality + mut(c.s, 'lucky') * 0.1);
 }

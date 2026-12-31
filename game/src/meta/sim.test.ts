@@ -8,7 +8,7 @@ import { finished, memoryStore, testClock } from './testkit';
 const ORDER: CompanionId[] = ['gulp', 'twirl', 'nib', 'shuv', 'peep', 'dot', 'mimi', 'freckle', 'sparky'];
 
 test('30-day player', async () => {
-  const clock = testClock(2027, 1, 4, 9);
+  const clock = testClock(2026, 12, 28, 9);
   await meta.load(memoryStore().storage, clock.now);
   let r = 7;
   const rnd = () => ((r = (Math.imul(r, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff);
@@ -45,6 +45,7 @@ test('30-day player', async () => {
         bonusDone: Math.floor(cleared * 0.5), biggestGoo: Math.round(16 + cleared * 1.6 + rnd() * 8), pipsScored: 125 * (cleared + 1), zingsScored: 3 * (cleared + 1), crumbsEarned: 9 * cleared } }));
       income.runs += sum.globs; runGlobs.push(sum.globs);
       sum.unlocked.forEach((f) => news.push(`unlock ${f} (run ${at})`));
+      sum.mutations.forEach((m) => news.push(`mutation ${m}`));
       for (const q of meta.profile.value.quests.list) { const w = meta.claimQuest(q.id); if (w?.kind === 'globs') income.quests += w.n; }
       meta.claimWeekly();
       if (meta.features.value.has('pass')) for (let t = 1; t <= meta.passTier().tier; t++) { const w = meta.claimPass(t, false); if (w) news.push(`pass ${w.kind}`); }

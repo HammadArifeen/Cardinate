@@ -1,4 +1,5 @@
 /** Top HUD and bottom action bar of the play screen. */
+import { signal } from '@preact/signals';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CleanerIntent, CompanionId, Dir, MutationId } from '../../contract/types';
 import { Cleaner, Icon, MutationIcon, Oozling } from '../../art';
@@ -7,7 +8,8 @@ import { audio } from '../../audio';
 import { act, busy, dare, hud, hurry, phase, run, startAbility, targeting } from '../game';
 import { fmt, tap, toast } from '../store';
 import { Btn, Count, IconBtn } from '../kit';
-import { Bubble, Tube, plural, useFlash } from './bits';
+import { Bubble, Tube, plural, trayBox, useFlash } from './bits';
+import { bonusState } from './advice';
 import { useGameEvent } from './events';
 import { abilitySheet, bonusSheet, deckSheet, mutationSheet, pauseSheet, popSheet } from './sheets';
 
@@ -17,10 +19,10 @@ export function intentWords(i: CleanerIntent): string {
   const way = i.dir != null ? ` ${SIDE[i.dir]}` : '';
   switch (i.power) {
     case 'squeegee': return `Shoves ${line}${way}`;
-    case 'sponge': return `Soaks ${plural(i.pips?.length || 4, 'pip')} off your biggest goo`;
+    case 'sponge': return i.pips?.length ? `Soaks the ${plural(i.pips.length, 'marked pip')}` : 'Soaks up some goo';
     case 'spritz': return `Foams ${plural(i.cells?.length || 2, 'cell')}`;
     case 'tumbles': return i.cells?.length ? `Spins ${plural(i.cells.length, 'tile')}` : 'Spins your tiles';
-    case 'feather': return 'Drops a blank tile beside yours';
+    case 'feather': return 'Blank tile on the marked cell';
     case 'hoover': return 'Sucks up the marked hand tile';
     case 'plunger': return `Drags every tile${way}`;
     default: return 'Is planning something';
@@ -59,13 +61,16 @@ function DareTag() {
 }
 const Crumbs = () => <span class="rn-crumbs" aria-label={plural(hud.value!.crumbs, 'crumb')}><Icon name="crumb" size={22} /><Count value={hud.value!.crumbs} /></span>;
 
+/** Bumped when the stage banner hands the goal over to the chip. */
+export const bonusBump = signal(0);
 function BonusChip() {
   const b = hud.value!.bonus;
-  const flash = useFlash(b?.done, 900);
+  const flash = useFlash(`${b?.done}${bonusBump.value}`, 900);
   if (!b) return null;
+  const { text, state } = bonusState(b, hud.value!.plays);
   return (
-    <button type="button" class={`rn-chip tap ${b.done ? 'done' : ''} ${flash ? 'flash' : ''}`} aria-label={`Bonus goal: ${b.text}`} onClick={tap(() => bonusSheet(b))}>
-      <Icon name={b.done ? 'check' : 'gift'} size={22} /><span class="num">{b.done ? 'Done' : b.need > 1 ? `${Math.min(b.have, b.need)}/${b.need}` : 'Bonus'}</span>
+    <button type="button" class={`rn-chip tap ${state} ${flash ? 'flash' : ''}`} aria-label={`Bonus goal: ${b.text}. ${text}`} onClick={tap(() => bonusSheet(b))}>
+      <Icon name={state === 'done' ? 'check' : 'gift'} size={22} /><span class="num">{text}</span>
     </button>
   );
 }
@@ -125,7 +130,7 @@ function BossStrip() {
           <Icon name={frozen ? 'freeze' : 'brush'} size={22} />
           <p>{frozen ? 'Frozen. Skips its next move' : h.intent ? <><b>{intentWords(h.intent)}</b><span>{whenWords(h.intent.inPlays)}</span></> : `${def.name} is catching its breath`}</p>
         </div>
-        <div class="row g8 rn-strip rn-boss-strip"><Mutations /><span class="grow" /><Crumbs /></div>
+        <div class={`row g8 rn-strip rn-boss-strip ${h.bonus ? 'goal' : ''}`}><BonusChip /><Mutations max={h.bonus ? 2 : 4} /><span class="grow" /><Crumbs /></div>
       </div>
       <button type="button" class={`rn-boss-art ${hurt ? 'hurt' : ''} ${acting ? 'act' : ''}`} aria-label={`About ${def.name}`} onClick={tap(speak)}><Cleaner id={id} size={96} mood={mood} /></button>
       {say && <Bubble tail="up" class="rn-taunt">{say}</Bubble>}
@@ -138,7 +143,8 @@ const PICK: Record<CompanionId, string> = {
   blip: 'Pick an empty spot to dribble on', gulp: 'Pick a tile to eat', twirl: 'Pick a tile to spin', mimi: 'Pick a hand tile to copy', sparky: 'Pick a pip to zap',
   shuv: 'Drag a row or column to push it', peep: 'Pick two tiles to swap', boomer: '', freckle: 'Pick a tile to flood', slick: 'Pick a tile to set off again', nib: '', dot: '',
 };
-export function ActionBar() {
+/** `ready`: the board is laid out, so there is a hand to measure the floor tab against. */
+export function ActionBar({ ready }: { ready: boolean }) {
   const s = run.value, h = hud.value;
   const few = !!h && h.plays <= 2;
   if (!s || !h) return null;
@@ -151,13 +157,16 @@ export function ActionBar() {
     </footer>
   );
   const drops = h.pops <= 4;
+  // The floor tab needs 36 px under the hand. Where a phone has less, it would steal taps from a tile, so the pops button carries it.
+  const tab = ready && h.slick > 0 && (trayBox()?.gap ?? 0) >= 36, pill = ready && h.slick > 0 && !tab;
   return (
     <footer class="rn-bar">
-      {h.slick > 0 && <button type="button" key={h.slick} class="rn-slick tap" aria-label={`Slippery floor: every multiplier +${h.slick}`} onClick={tap(popSheet)}>Floor <b class="num">x{h.slick + 1}</b></button>}
+      {tab && <button type="button" key={h.slick} class="rn-slick tap" aria-label={`Slippery floor: +${h.slick} to every multiplier`} onClick={tap(popSheet)}>Floor <b class="num">+{h.slick}</b></button>}
       <div class={`rn-plays ${few ? 'few' : ''}`} aria-label={`${plural(h.plays, 'play')} left`}><b key={h.plays} class="num">{h.plays}</b><span>{h.plays === 1 ? 'play' : 'plays'}</span></div>
-      <button type="button" class={`rn-pops tap ${h.pops ? '' : 'empty'}`} aria-label={`${plural(h.pops, 'pop')} left`} onClick={tap(popSheet)}>
+      <button type="button" class={`rn-pops tap ${h.pops ? '' : 'empty'} ${pill ? 'floored' : ''}`} aria-label={`${plural(h.pops, 'pop')} left${pill ? `. Slippery floor: +${h.slick} to every multiplier` : ''}`} onClick={tap(popSheet)}>
         <span class="rn-drops">{drops ? Array.from({ length: Math.max(3, h.pops) }, (_, i) => <i key={i} class={i < h.pops ? 'on' : ''} />) : <><i class="on" /><b class="num">{h.pops}</b></>}</span>
-        <span>{h.pops === 1 ? 'pop' : 'pops'}</span>
+        <span class="lb">{h.pops === 1 ? 'pop' : 'pops'}</span>
+        {pill && <em key={h.slick} class="rn-floor" aria-hidden="true">Floor +{h.slick}</em>}
       </button>
       <span class="grow" />
       <button type="button" class="rn-tool tap" aria-label={`Draw pile: ${s.stage.drawPile.length} tiles`} onClick={tap(deckSheet)}><Icon name="deck" size={30} /><span>{s.stage.drawPile.length}</span></button>

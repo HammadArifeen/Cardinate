@@ -1,5 +1,5 @@
 /** One face per creature: picks the roomiest spot, travels there smoothly, and merges when creatures join. */
-import { drawFace, type FaceLook, type G, type Mood } from './art';
+import { EDGE_PIP, drawFace, type FaceLook, type G, type Mood } from './art';
 import type { Actor, Group, Node } from './sim';
 import { chase, clamp, lerp, rnd } from './util';
 
@@ -17,6 +17,8 @@ export class Face {
   ride: Actor | null = null; ax = 0; ay = 0; ar = 0;
   blink = 0; nextBlink = rnd(0.5, 4); bump = 0; fresh = true;
 }
+/** a face there would hide the arrow */
+const underArrow = (n: Node) => { const t = n.act.tile; return t.kind !== 'plain' && t.dirs.some((d) => EDGE_PIP[d] === (n.ly + 1) * 3 + n.lx + 1); };
 const wants = (size: number) => 0.165 + 0.066 * Math.sqrt(size);
 
 export class Faces {
@@ -55,7 +57,7 @@ export class Faces {
     mx /= pos.length; my /= pos.length;
     const des = wants(g.nodes.length);
     let best = -1e9, at: Node[] = [], room = 0;
-    const special = (n: Node) => (n.pip > 1 ? 1 : 0);
+    const special = (n: Node) => (n.pip > 1 ? 1 : 0) + (underArrow(n) ? 2.5 : 0);
     const consider = (nodes: (Node | undefined)[], x: number, y: number, avail: number, cover: number) => {
       const list = nodes as Node[];
       const score = (Math.min(avail, des) / des) * 10 - Math.hypot(x - mx, y - my) * 0.3 - cover * 1.7 + (f.at.length === list.length && f.at[0] === list[0] ? 0.9 : 0);

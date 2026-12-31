@@ -1,17 +1,21 @@
 /** Everything that leaves the phone: result grids, share text and dare links. */
-import { BRAND } from '../contract/brand';
+import { BRAND, shareBase } from '../contract/brand';
 import type { DailyResult } from '../contract/meta';
-import { dayNumber } from './time';
+import { dailyNumber } from '../engine/daily';
+import { daysBetween, isDayKey } from './time';
 
-const FIRST_DAILY = dayNumber('2027-01-01');
-/** Same count as engine.dailyNumber (checked by a test): Splat #1 is 1 January 2027. */
-export const dailyNumberOf = (day: string) => Math.max(1, dayNumber(day) - FIRST_DAILY + 1);
+/** The engine owns the count; this takes a 'YYYY-MM-DD' key (noon, so no time zone can shift it). */
+export const dailyNumberOf = (day: string) => dailyNumber(new Date(`${day}T12:00:00`));
+
+const isApp = () => !!(globalThis as { Capacitor?: { isNativePlatform?(): boolean } }).Capacitor?.isNativePlatform?.();
+/** '' = nowhere to link to (an app without a landing page): share without a link. */
+export const linkBase = () => shareBase(isApp());
 
 const TIER_SQUARE = ['🟩', '🟦', '🟪', '🟧', '🟥'];
 const EMPTY = '⬜';
 const WIDTH = 5;
-/** From simulated Dailies: careless ~680, sound ~1,350, patient ~2,400, best of the bots ~3,100. */
-const SCORE_STEPS = [300, 800, 1600, 3000, 5000];
+/** From simulated Dailies: beginner ~2,000, casual ~7,800, good ~8,300, one good Daily in ten passes 15,000. */
+const SCORE_STEPS = [1000, 2500, 5000, 9000, 15000];
 
 /** One row per pop, longer and hotter for bigger ones, then a yellow score row. */
 export function buildGrid(popTiers: number[], score: number): string {
@@ -27,19 +31,28 @@ export function buildGrid(popTiers: number[], score: number): string {
 export function buildShareText(r: DailyResult, streak: number): string {
   const facts = [`${r.score.toLocaleString('en-US')} pts`, `goo of ${r.biggestGoo}`];
   if (streak > 1) facts.push(`${streak} day streak`);
-  return [`${BRAND.name} Daily Splat #${dailyNumberOf(r.date)}`, facts.join(' · '), r.grid, BRAND.shareUrl].join('\n');
+  return [`${BRAND.name} Daily Splat #${dailyNumberOf(r.date)}`, facts.join(' · '), r.grid].join('\n');
 }
 
-// ---------- dares: ?dare=<base64url(seed \n score \n name)><4 char checksum> ----------
+// ---------- dares: ?dare=<code>, code = <base64url(seed \n score \n name)><4 char checksum> ----------
 export const MAX_NAME = 12;
 export const MAX_SCORE = 1_000_000_000;
 const SEED = /^[A-Za-z0-9:._-]{1,40}$/;
 
-/** Letters, digits, marks, spaces and mild punctuation of any script; no markup, control or direction characters. */
+/** What a reader calls one character: a family emoji counts once. */
+const letters = (s: string): string[] => (typeof Intl !== 'undefined' && 'Segmenter' in Intl ? Array.from(new Intl.Segmenter().segment(s), (g) => g.segment) : [...s]);
+/** A joiner may only sit between two of these. */
+const PICTURE = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F]/u;
+const MAX_NAME_BYTES = 72; // keeps a dare link well inside its length limit
+/** Letters, digits, marks, spaces, emoji and mild punctuation of any script; no markup, control or direction characters. */
 export function cleanName(raw: unknown): string {
   if (typeof raw !== 'string') return '';
-  const text = raw.slice(0, 200).replace(/<[^>]*>/g, '').replace(/[^\p{L}\p{M}\p{N}\p{Extended_Pictographic} ._'!?-]/gu, '').replace(/\s+/g, ' ').trim();
-  return [...text].slice(0, MAX_NAME).join('').trim();
+  const text = raw.slice(0, 200).replace(/<[^>]*>/g, '').replace(/[^\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}\u200D ._'!?-]/gu, '')
+    .replace(/\s+/g, ' ').trim();
+  let out = '', bytes = 0;
+  const joined = [...text].filter((c, i, all) => c !== '\u200D' || (PICTURE.test(all[i - 1] ?? '') && PICTURE.test(all[i + 1] ?? ''))).join('');
+  for (const g of letters(joined).slice(0, MAX_NAME)) { bytes += new TextEncoder().encode(g).length; if (bytes > MAX_NAME_BYTES) break; out += g; }
+  return out.trim();
 }
 
 function checksum(s: string): string {
@@ -57,13 +70,33 @@ function fromBase64Url(s: string): string {
   return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 }
 
-export function buildDareLink(seed: string, score: number, name: string): string {
+/** The part of a dare that carries everything. Works without any link: it can be typed or pasted into the game. */
+export function buildDareCode(seed: string, score: number, name: string): string {
   const safeSeed = seed.replace(/[^A-Za-z0-9:._-]/g, '').slice(0, 40);
   const safeScore = Number.isFinite(score) ? Math.max(0, Math.min(MAX_SCORE, Math.floor(score))) : 0;
   const body = toBase64Url([safeSeed, safeScore, cleanName(name)].join('\n'));
-  const url = new URL(BRAND.shareUrl);
-  url.searchParams.set('dare', body + checksum(body));
+  return body + checksum(body);
+}
+/** '' when there is nowhere to link to. */
+export function buildDareLink(seed: string, score: number, name: string, base = linkBase()): string {
+  if (!base) return '';
+  const url = new URL(base);
+  url.searchParams.set('dare', buildDareCode(seed, score, name));
   return url.toString();
+}
+/**
+ * What opening a dare means today. A dare on the Daily that is still open here is the player's one official try;
+ * tomorrow's board (a friend whose day starts earlier) waits, so nobody rehearses a Daily.
+ */
+export function dareKind(seed: string, today: string, played: boolean): 'official' | 'dare' | 'later' | 'never' {
+  if (!isDayKey(seed)) return 'dare';
+  const ahead = daysBetween(today, seed);
+  return ahead > 1 ? 'never' : ahead === 1 ? 'later' : ahead === 0 && !played ? 'official' : 'dare';
+}
+/** Finds a dare in whatever was pasted: the bare code, a link, or the whole chat message. */
+export function findDare(text: string): { seed: string; score: number; name: string } | null {
+  for (const [token] of text.slice(0, 4000).matchAll(/[A-Za-z0-9_-]{10,200}/g)) { const d = readDare(new URLSearchParams({ dare: token })); if (d) return d; }
+  return null;
 }
 
 export function readDare(p: URLSearchParams): { seed: string; score: number; name: string } | null {

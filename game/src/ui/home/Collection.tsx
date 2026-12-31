@@ -5,6 +5,7 @@ import { Cleaner, Icon, MutationIcon, Oozling } from '../../art';
 import { OOZLING_COLORS } from '../../art/oozlings';
 import { engine } from '../../engine';
 import { meta } from '../../meta';
+import { MUTATION_LEVEL } from '../../meta/economy';
 import { audio } from '../../audio';
 import { platform } from '../../platform';
 import { closeSheet, fmt, go, routeArg, sheet, tap } from '../store';
@@ -57,7 +58,9 @@ function Oozlings() {
   useEffect(() => { if (!cheer) return; const t = setTimeout(() => setCheer(0), 1400); return () => clearTimeout(t); }, [cheer]);
   const c = price(meta.hatchPrice(id)), up = own ? meta.levelPrice(id) : null;
   const hatch = () => { if (meta.hatch(id)) { audio.ui('buy'); platform.track('hatch', { id }); showHatch(id); } else { audio.ui('deny'); platform.haptic('warning'); } };
-  const level = () => { if (meta.levelUp(id)) { audio.ui('levelup'); platform.haptic('success'); setCheer(cheer + 1); } else audio.ui('deny'); };
+  const paid = useRef(0);
+  // An excited double tap buys one level, not two.
+  const level = () => { if (Date.now() - paid.current < 800) return; if (meta.levelUp(id)) { paid.current = Date.now(); audio.ui('levelup'); platform.haptic('success'); setCheer(cheer + 1); } else audio.ui('deny'); };
   return (
     <>
       <section class="h-hero" style={{ '--c': OOZLING_COLORS[id].goo }}>
@@ -95,7 +98,7 @@ const RANKS: { r: Rarity; name: string }[] = [{ r: 'common', name: 'Common' }, {
 function Mutations() {
   const all = Object.values(engine.mutations), seen = new Set(me().seenMutations);
   const [id, pick] = useState<MutationId>(all.find((m) => seen.has(m.id))?.id ?? all[0].id);
-  const d = engine.mutations[id], known = seen.has(id);
+  const d = engine.mutations[id], known = seen.has(id), from = known ? 0 : MUTATION_LEVEL[id] ?? 0, shut = from > me().level;
   return (
     <>
       <div class="h-scroll h-muts">
@@ -114,7 +117,7 @@ function Mutations() {
       </div>
       <aside class="panel h-inspect" key={id}>
         <span class={known ? '' : 'h-shade'}><MutationIcon id={id} size={72} /></span>
-        <div class="grow"><h2>{known ? d.name : 'Not met yet'}</h2><p>{known ? d.text : `A ${d.rarity} one. ${d.rarity === 'common' ? 'Nests and shops have them.' : 'Bosses tend to drop them.'}`}</p></div>
+        <div class="grow"><h2>{known ? d.name : 'Not met yet'}</h2><p>{known ? d.text : shut ? `A ${d.rarity} one. It turns up from level ${from}.` : `A ${d.rarity} one. ${d.rarity === 'common' ? 'Nests and shops have them.' : 'Bosses tend to drop them.'}`}</p></div>
       </aside>
     </>
   );

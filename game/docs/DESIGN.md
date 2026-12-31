@@ -29,13 +29,13 @@ Problems found in the original:
   mult = 1 + activated Zings in the group + bonuses. Then specials act (spin/shove/slurp/spill/spark), re-activating tiles at mult+1.
 - **POP** (press-and-hold a group): scores `size × mult × tier`, all its pips are washed off the board; tiles left with no pips vanish.
   Doesn't cost a Play. Tiers by size: <10 PLOP ×2 · 10–19 SPLAT ×3 · 20–34 KERSPLOOSH ×5 · 35–54 KABLOOEY ×8 · 55+ OOZEMAGEDDON ×12.
-  **Slick floor:** a pop of size ≥10 adds `2 + Zings in that goo` to EVERY multiplier until the stage ends ("FLOOR xN" tab above the action bar).
+  **Slick floor:** a pop of size ≥10 adds `2 + Zings in that goo` to EVERY multiplier until the stage ends (shown as "Floor +N" on a tab above the action bar, or on the pops button on short phones; it adds, it never multiplies, so it is never written "xN").
   (constants in `engine/balance.ts`, tuned with `npm run sim`)
   Tension: pop one goo early to make the floor slick, or keep growing for the next tier — and before a cleaner soaks it. In the sims one early pop beats none by 10–45 %, two early pops lose.
 - Reach the target → stage cleared at once (after the current resolution). Unused plays pay crumbs. Score ≥2× target = "FLOODED!" bonus.
-- Out of plays: player may still use remaining pops/ability. Fail only when plays = 0 and (pops = 0 or no goo) and target not met — or by giving up.
+- Out of plays: player may still use remaining pops/ability, and a standing panel names what is left, how far it is, and a way to give up. Fail only when plays = 0 and nothing left can help and target not met — or by giving up. Giving up with no plays left still offers the second chance.
 - If the board is full, no play is possible; pop to make room (counts as fail condition only when no pops remain).
-- Cascade limit 40 steps → SLIPPED! (keeps score, stops the chain).
+- Each tile can ooze twice in one play, pop or ability (`OOZE_CAP`). A chain of 6 or more that runs dry shows SLIPPED! (keeps score). `chains.test.ts` searches pairs and triples of special tiles: no chain clears a stage by itself.
 
 ### Pip kinds
 0 none · 1 goo · 2 **Zing** (star: +1 mult each time it's in a scored group) · 3 **Fizz** (bomb: 1st activation lights it, 2nd detonates its tile: tile removed, scores 15×mult) · 4 **Crumb** (goo pip that pays 1 crumb the first time it scores, then becomes 1)
@@ -49,20 +49,22 @@ Worlds: 0 Bathroom, 1 Kitchen, 2 Pool, (endless:) 3 Laundry, 4 Museum.
 After each stage: **Draft** 1 of 3 tiles (or skip for 3 crumbs) → after non-boss: choose 1 of 2–3 **Doors** → next stage. After boss: pick 1 of 3 **Mutations** (rare+ weighted) → next world.
 Doors: `shop` (3 tiles, 2 mutations, 1 consumable-like service: remove a tile; reroll) · `lab` (choose: FUSE two deck tiles into one = union of pips; or DAB: paint one pip on a tile; or ZING: turn one pip into a Zing) · `nest` (free common mutation pick of 2) · `event` (small choice with odds shown) · `grimy` (next stage has a mini cleaner + target ×1.25, but reward = mutation pick) .
 **Bonus goal** on every non-boss stage (optional, +5 crumbs or +1 toss next stage …): e.g. "Touch 5 pips with one tile", "Make a goo of 30", "Pop two goos in a row", "Connect the two ducks", "Clear with 4 plays left".
-**Grime levels** 0–10 (ascension): each adds one harder rule.
+**Grime levels** 0–10 (ascension): each adds one harder rule and pays more globs (+20 % at level 1, then +10 % per level); the first win on each level pays 10 pearls.
+**New mutations:** 12 of the mutations join the draw one by one at player levels 6–17 (`MUTATION_LEVEL` in `meta/economy.ts`); the set is neutral for the win rate.
+**Difficulty target** (bots, `npm run sim`): beginner clears stages 1–3 nearly always and the first boss about half the time; casual wins 10–20 % of runs; good 55–70 %.
 
 ### Cleaners (bosses; HP bar = target). Each telegraphs its next move on the board; acts every N plays.
 - squeegee "Sir Squeegee": shoves a marked row/column one cell; tiles pushed off the edge are wiped.
-- sponge "Big Soak": soaks up to 4 pips off your biggest goo (marked).
-- spritz "Spritz": foams 2 marked cells; goo doesn't connect through foam for 3 plays.
+- sponge "Big Soak": marks 4 pips on your biggest goo, then soaks them up (2 pips in world 1).
+- spritz "Spritz": foams 2 marked cells (1 in world 1); goo doesn't connect through foam for 3 plays.
 - tumbles "Tumbles" (washing machine): rotates marked tiles; your hand arrives randomly rotated and tapping can't rotate.
-- feather "Miss Feather" (duster): drops a blank clean tile next to each tile you place.
+- feather "Miss Feather" (duster): drops a blank clean tile on the marked cell; fill it first and she misses. Never the first boss.
 - hoover "Hooverella": sucks away one marked hand tile.
 - plunger "Plunge": drags every tile one cell toward the marked edge.
 - inspector "The Inspector" (final boss of a run): alternates two random powers above.
 
 ### Mutations (passives) — one sentence each, stackable where noted
-Common: topdog(+1 mult top row, stack) bottomfeeder(+1 bottom row, stack) lefty/righty(+1 side cols, stack) bullseye(+4 mult centre cell, stack) extratoss(+1 toss, stack) snackdrawer(+4 crumbs per stage, stack) choosy(+1 draft option, stack) thickskin(targets −8%, stack max 3) stretchy(cascade limit +40) starter(first play each stage +3 mult) cornered(+2 mult in corners)
+Common: topdog(+1 mult top row, stack) bottomfeeder(+1 bottom row, stack) lefty/righty(+1 side cols, stack) bullseye(+4 mult centre cell, stack) extratoss(+1 toss, stack) snackdrawer(+4 crumbs per stage, stack) choosy(+1 draft option, stack) thickskin(targets −8%, stack max 3) stretchy(3 oozes per tile instead of 2) starter(first play each stage +3 mult) cornered(+2 mult in corners)
 Uncommon: bighand(+1 hand size, max 2) onemore(+1 play, stack max 3) roller(spun tiles gain a Zing) pusher(shoved tiles gain a Zing) puller(slurped tiles gain a Zing) oneeighty(spinners trigger twice) force(shove hits the whole line and slides to the wall) vacuum(slurp hits the whole line) detonator(blown tiles activate neighbours) regrowth(blown tiles are replaced by a random tile) lucky(better drafts, stack) lefthandpath(odd plays score 0, even plays ×3) loner(tiles placed touching nothing give +1 play once per stage) fusewarm(lit Fizz pips give +2 mult) crumbtrail(every 10th pip scored drops a crumb)
 Rare: extrapop(+1 pop, stack max 2) starchild(every 30th scored pip becomes a Zing) fizzician(every 20th scored pip becomes a Fizz) defuse(Fizz become Zing instead of blowing) danger(Zings become Fizz after scoring; Fizz blasts ×3) aftershock(pops activate all tiles bordering the popped goo) splitter(pops leave 3 random goo pips behind) snowball(+1 mult to pops per pop this stage) twins(first tile each stage is placed twice: a copy returns to hand) bigbang(pop tier thresholds −20%) greed(draft 2 tiles)
 Legendary: megagoo(diagonal pips connect) perpetual(pops ≥35 refund the pop) goldengoo(every pip in a pop ≥20 pays score AND 1 crumb per 5 pips)
@@ -72,12 +74,12 @@ blip Dribble: add 1 goo pip to any tile · gulp Gulp: eat a placed tile, +1 play
 Rarity: blip starter; gulp twirl nib common; mimi shuv peep dot rare; sparky slick freckle boomer epic. Levels 1–5 (faster charge).
 
 ## 3. Modes
-- **Big Mess** (the run). - **Daily Splat**: same seed for everyone, one single long stage: 14 plays, 3 pops, fixed deck & 2 mutations, no target: high score; 1 official try, unlimited practice. Emoji share + image. Streak with one free "freeze" per week. - **Dare**: any daily/practice result makes a link `?dare=<seed>.<score>.<name>`; friend plays the identical board and sees the score to beat. No server required.
+- **Big Mess** (the run). - **Daily Splat**: same seed for everyone, one single long stage: 14 plays, 3 pops, fixed deck & 2 mutations, no target: high score; 1 official try, unlimited practice. Splat #1 is 31 December 2026 (`FIRST_DAILY`). Emoji share + image. Streak with one free "freeze" per week. - **Dare**: any daily/practice result makes a link `?dare=<code>` (or a code to paste where there is no link); friend plays the identical board and sees the score to beat. A dare on today's unplayed Daily opens the friend's one official try, never a rehearsal. No server required.
 
 ## 4. Meta / retention
-Soft currency **Globs**, premium **Pearls** (also earned slowly). Tank (home screen): your Oozlings live there, poke them, collect globs they dribble (cap 8 h). Hatch Oozlings with globs (deterministic: choose which to buy; no loot boxes). Level them. 3 daily quests + weekly chest. Player level → feature unlocks paced over the first ~8 runs. Collection book. Grime levels. Goo skins. Splat Pass (free + premium track, 30 tiers, never sells power).
+Soft currency **Globs**, premium **Pearls** (also earned slowly). Tank (home screen): your Oozlings live there, poke them, collect globs they dribble (cap 8 h). Hatch Oozlings with globs (deterministic: choose which to buy; no loot boxes). Level them. 3 daily quests + weekly chest. Player level → feature unlocks paced over the first ~8 runs. Collection book. Grime levels. Goo skins. Splat Pass (free + premium track, 30 tiers, never sells power): 28-day seasons from 28 December 2026, each with its own skins; the last 7 days say so on the buy panel, the last 3 days do not sell it; a skin already owned pays 40 pearls and says so.
 ## 5. Monetisation (fair, offline-tolerant)
-Rewarded (opt-in): revive once per run (+3 plays), double run globs, one shop reroll, fill tank now. Interstitial: only after a finished run, never in the first 5 runs, ≥4 min apart, never after a rewarded; removed forever by any purchase. IAP: No-Ads, Starter Bundle, Pearl packs, Splat Pass, skins. No paid randomness. Every price from the store; prices in code are placeholders.
+Rewarded (opt-in): revive once per run (+3 plays), double run globs, one shop reroll, fill tank now. Interstitial: only after a finished run, never in the first 5 runs, ≥4 min apart, never in a run that showed a rewarded ad; removed forever by any purchase, reinstall included. "No more ads" is the cheapest item. The public web build sells nothing and shows no ads; `VITE_DEMO_STORE=1` adds a labelled stand-in store for previews. IAP: No-Ads, Starter Bundle, Pearl packs, Splat Pass, skins. No paid randomness. Every price from the store; prices in code are placeholders.
 
 ## 6. ART BIBLE — "Glaze"
 Three materials; the player reads the board by material, never by icon legend.
@@ -94,7 +96,7 @@ Oozling anatomy: one blob body from the goo material, 1–3 eyes, ONE prop/featu
 ## 7. Technical
 Vite + TypeScript strict + Preact + @preact/signals; Capacitor 8 for iOS/Android. Board = stacked canvases (2D porcelain below, WebGL2 goo, 2D faces/particles above) with a graceful Canvas2D fallback if WebGL2 is missing.
 Engine is pure & deterministic (seeded RNG inside the state, JSON-serialisable state, no Date/Math.random/DOM). It returns an ordered event list; the view replays events. UI never computes rules.
-Budget: ≤ 2 MB total bundle, 60 fps on a 2020 mid-range Android, pause RAF when hidden/idle.
+Budget: ≤ 2 MB total bundle, 60 fps on a 2020 mid-range Android, pause RAF when hidden/covered/idle. Home loads first, the run and the other screens follow as separate chunks. Minimum: iOS 16.4, Android WebView 113.
 
 ### Ownership (each builder writes ONLY in its folder)
 contract/ (lead) · engine/ · board/ · art/ · ui/ · meta/ · audio/ · platform/ + android/ ios/ + CI

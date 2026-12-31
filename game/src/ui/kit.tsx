@@ -50,7 +50,9 @@ export function Count({ value, ms = 500, class: c = '' }: { value: number; ms?: 
 }
 export function SheetHost() {
   const s = sheet.value;
-  if (!s) return null;
-  return <><div class="scrim" onClick={() => { if (!s.sticky) closeSheet(); }} />{s.modal ? <div class="modal"><div role="dialog" aria-modal="true">{s.body()}</div></div> : <div class="sheet" role="dialog" aria-modal="true">{s.body()}</div>}</>;
+  // A sheet opened by a long press must survive the finger lifting: only a press that starts on the scrim closes it.
+  const pressed = useRef(false);
+  if (!s) { pressed.current = false; return null; }
+  return <><div class="scrim" onPointerDown={() => { pressed.current = true; }} onClick={() => { if (pressed.current && !s.sticky) closeSheet(); pressed.current = false; }} />{s.modal ? <div class="modal"><div role="dialog" aria-modal="true">{s.body()}</div></div> : <div class="sheet" role="dialog" aria-modal="true">{s.body()}</div>}</>;
 }
 export const ToastHost = () => <div class="toasts" aria-live="polite">{toasts.value.map((t) => <div class="toast" key={t.id}>{t.icon && <Icon name={t.icon} size={24} />}{t.text}</div>)}</div>;

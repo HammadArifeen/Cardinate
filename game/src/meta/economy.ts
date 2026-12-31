@@ -14,9 +14,10 @@
  *
  * FAIRNESS: nothing is random, nothing is sold that shortens a stage, and unclaimed earned rewards are paid out at rollover.
  */
-import type { CompanionId, RunState } from '../contract/types';
+import type { CompanionId, MutationId, RunState } from '../contract/types';
 import type { Feature, Reward } from '../contract/meta';
 import type { ProductId } from '../contract/api';
+import { MUTATION_IDS } from '../engine/mutations';
 
 // ---------- features and levels ----------
 /** Level that opens a feature. `grime` is opened by the first win and `lab` is part of every run: both are 0 here. */
@@ -49,7 +50,17 @@ export function levelReward(level: number): Reward[] {
   return level % 5 === 0 ? [{ kind: 'globs', n: globs }, { kind: 'pearls', n: 10 }] : [{ kind: 'globs', n: globs }];
 }
 
+/** One new mutation for the runs at each of these levels; all others are there from the start. Together they leave the win rate as it is. */
+export const MUTATION_LEVEL: Partial<Record<MutationId, number>> = {
+  fusewarm: 6, vacuum: 7, oneeighty: 8, force: 9, regrowth: 10, starchild: 11, snowball: 12, twins: 13, extrapop: 14, perpetual: 15, goldengoo: 16, megagoo: 17,
+};
+export const mutationsAt = (level: number): MutationId[] => MUTATION_IDS.filter((id) => (MUTATION_LEVEL[id] ?? 0) <= level);
+
 // ---------- pay per run ----------
+/** Globs multiplier of a Grime level. The first step is the biggest, since it also costs the most wins. */
+export const grimeBonus = (grime: number): number => (grime > 0 ? 1.1 + 0.1 * Math.min(10, grime) : 1);
+/** Once per Grime level, for its first win. */
+export const GRIME_WIN_PEARLS = 10;
 export const FIRST_RUN_MIN_GLOBS = 60;
 /** Runs shorter than this many plays are treated as abandoned: they pay by progress only and do not count for quests. */
 export const REAL_RUN_PLAYS = 5;
@@ -65,7 +76,7 @@ export function runPay(s: RunState): Pay {
   const real = plays >= REAL_RUN_PLAYS ? 1 : 0;
   const won = wonRun(s) ? 1 : 0;
   const inRun = Math.min(st, 12), endless = Math.min(Math.max(0, st - 12), 40);
-  const grime = 1 + 0.1 * Math.max(0, Math.min(10, s.grime));
+  const grime = grimeBonus(s.grime);
   const scorePart = Math.min(30, 4 * Math.log10(1 + Math.max(0, score)));
   return {
     globs: Math.round((20 * real + 18 * inRun + 10 * endless + 25 * boss + 5 * bonusDone + 60 * won + scorePart * real) * grime),
@@ -122,7 +133,7 @@ export function tankRate(companions: Partial<Record<CompanionId, { level: number
 }
 
 // ---------- skins ----------
-/** `pass` skins come only from the Splat Pass: Ectoplasm on the free track, Oil Slick and Rose Gold on the premium one. */
+/** `pass` skins come only from the Splat Pass; pass.ts says which season has which. */
 export const SKIN_PRICE: Record<string, { globs?: number; pearls?: number; pass?: boolean }> = {
   classic: { globs: 0 },
   swamp: { globs: 700 },
@@ -130,6 +141,8 @@ export const SKIN_PRICE: Record<string, { globs?: number; pearls?: number; pass?
   lava: { pearls: 100 },
   galaxy: { pearls: 180 },
   ghost: { pass: true }, rainbow: { pass: true }, gold: { pass: true },
+  toothpaste: { pass: true }, squid: { pass: true }, oyster: { pass: true },
+  mustard: { pass: true }, beetle: { pass: true }, velvet: { pass: true },
 };
 /** Paid instead of a skin reward that is already owned (later seasons, restored bundles). */
 export const DUPLICATE_SKIN_PEARLS = 40;
@@ -146,10 +159,13 @@ export const PRODUCT_GRANTS: Record<ProductId, Reward[]> = {
   noads: [],
   starter: [{ kind: 'pearls', n: 120 }, { kind: 'skin', id: 'candy' }, { kind: 'freeze', n: 3 }],
   pass: [],
-  pearls_s: [{ kind: 'pearls', n: 80 }],
+  pearls_s: [{ kind: 'pearls', n: 120 }],
   pearls_m: [{ kind: 'pearls', n: 220 }],
   pearls_l: [{ kind: 'pearls', n: 600 }],
 };
+
+/** Bought once, kept for good: a restore gives their contents back. The others only bring back "no more ads". */
+export const PERMANENT: ProductId[] = ['noads', 'starter'];
 
 // ---------- interstitials ----------
 export const AD_FREE_RUNS = 5;

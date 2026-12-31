@@ -39,5 +39,9 @@
 @keyframes oz-rubber { from { transform: rotate(-0.8deg); } to { transform: rotate(0.8deg); } }
 @keyframes oz-shake { 0% { transform: translateX(-3px); } 100% { transform: translateX(3px); } }
 
+/* see rest.ts; eyes stop open, not halfway through a blink */
+.oz-rest .oz-art * { animation-play-state: paused; }
+.oz-rest .oz-blink { animation: none; }
+
 .oz-ink *, .reduce-motion .oz-art * { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { .oz-art * { animation: none !important; transition: none !important; } }

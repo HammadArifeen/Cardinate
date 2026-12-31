@@ -1,5 +1,7 @@
 /** The mixer. Targets any BaseAudioContext, so the same graph renders offline in tests. */
 
+import { OUT_GAIN } from './level';
+
 /** Dry and reverb inputs that share their volume. */
 export interface Bus { dry: GainNode; wet: GainNode }
 export interface Rig {
@@ -14,7 +16,7 @@ export interface Rig {
   noise: AudioBuffer; // shared by every noisy sound
   wave: { organ: PeriodicWave; pluck: PeriodicWave; twang: PeriodicWave; reed: PeriodicWave };
 }
-export const OUT_GAIN = 0.25;
+
 
 const NOISE_SEC = 2;
 

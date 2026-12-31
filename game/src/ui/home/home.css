@@ -53,7 +53,7 @@
 .h-pool:active { transform: scale(1.06, .86); } .h-pool svg { position: absolute; inset: 8px 8px auto; width: 220px; transition: transform .6s var(--spring); overflow: visible; }
 .h-pool .num { position: relative; display: grid; justify-items: center; font-size: 24px; line-height: 1; } .h-pool small { font: 700 13px/1.1 var(--text); }
 .h-pool.dry small { background: var(--bg-deep); padding: 4px 10px; border-radius: 10px; }
-.h-pool.full svg { animation: h-brim 1.6s ease-in-out infinite; } @keyframes h-brim { 50% { scale: 1.05 .94; } }
+.h-pool.full svg { animation: h-brim 1.6s ease-in-out 5; } @keyframes h-brim { 50% { scale: 1.05 .94; } }
 
 .h-deck { position: relative; z-index: 3; padding: 0 16px calc(var(--sb) + 8px); background: var(--tile); color: var(--ink); border-radius: 30px 30px 0 0; box-shadow: inset 0 6px 0 #fff; }
 .h-level { display: flex; align-items: center; width: 100%; min-height: 44px; margin-top: -13px; } .h-level .bar { flex: 1; margin-left: -12px; height: 24px; background: var(--band); } .h-level .bar > b { color: var(--ink); font: 700 13px/1 var(--text); } .h-level .bar > i { background: var(--goo-light); box-shadow: inset 0 -5px 0 var(--goo); }
@@ -68,6 +68,10 @@
 .h-nav button { position: relative; flex: 1; max-width: 84px; min-height: 62px; display: grid; justify-items: center; align-content: center; gap: 2px; font: 700 14px/1.1 var(--text); }
 .h-nav-i { position: relative; display: grid; } .h-nav .locked .h-nav-i > svg { opacity: .3; } .h-nav-i b { position: absolute; right: -9px; bottom: -3px; width: 24px; height: 24px; border-radius: 9px; display: grid; place-items: center; background: var(--band); } .h-nav .dot { top: 3px; right: 50%; margin-right: -24px; border-color: var(--tile); }
 
+/* The toys move as whole layers; anything animated inside an SVG would repaint them on every frame. */
+.h-tank .oz-scene *, .h-top .oz-art *, .h-toy:not(.live) .oz-art * { animation: none; } .h-toy.blink:not(.live) .oz-blink { transform: scaleY(.08); }
+.h-tank.still * { animation-play-state: paused !important; }
+
 /* first launch */
 .h-splash { position: absolute; inset: 0; overflow: hidden; display: flex; flex-direction: column; align-items: center; background: var(--bg); transition: transform .4s cubic-bezier(.6,0,.9,.4); }
 .h-splash.gone { transform: translateY(100%); }
@@ -79,6 +83,9 @@
 .h-splash-foot { width: 100%; padding: 0 20px calc(var(--sb) + 26px); z-index: 1; animation: pop-in .5s 1.4s var(--spring) backwards; }
 
 /* dare */
+.h-dare p, .h-dare .btn > span { min-width: 0; overflow-wrap: anywhere; }
+.h-input.code { font: 600 17px/1 var(--text); padding: 0 16px; } .h-code { flex: none; margin: 8px 0 2px; }
+.h-card { justify-content: center; align-items: center; text-align: center; gap: 14px; } .h-card h1 { font-size: 32px; } .h-card p { font-size: 17px; max-width: 300px; text-wrap: balance; margin-bottom: 10px; }
 .h-dare { text-align: center; } .h-dare-art { height: 122px; position: relative; z-index: 1; display: grid; justify-items: center; } .h-dare p { font-size: 18px; text-wrap: balance; } .h-dare strong { font-size: 58px; line-height: .95; color: var(--goo-dark); } .h-dare .panel { padding-top: 58px; }
 
 /* ---------- setup ---------- */
@@ -135,12 +142,13 @@
 .h-sample > div { position: absolute; } .h-sample-main svg { width: min(240px, 30vh); height: min(240px, 30vh); } .h-sample-main { animation: h-land .45s var(--spring); } .h-sample-a { left: -34px; top: 8%; rotate: -14deg; animation: pop-in .4s .05s var(--spring) backwards; } .h-sample-b { right: -34px; bottom: 6%; rotate: 13deg; animation: pop-in .4s .1s var(--spring) backwards; }
 .h-skins { overflow: clip; }
 .h-skin-name h2 { font-size: 32px; } .h-skin-name p { margin-top: 6px; text-wrap: balance; }
-.h-swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 12px; } .h-swatch { position: relative; display: grid; place-items: center; height: 74px; border-radius: 22px; } .h-swatch.sel { background: var(--bg-deep); box-shadow: inset 0 -5px 0 var(--on-bg); } .h-swatch b { position: absolute; right: 8px; top: 4px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--tile); color: var(--ink); }
+.h-swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 12px; } .h-swatches.many { grid-template-columns: repeat(6, 1fr); gap: 4px; } .h-swatches.many .h-swatch { height: 60px; } .h-swatches.many svg:not(b svg) { width: 44px; height: 44px; } .h-swatches.many b { right: 0; } .h-swatch { position: relative; display: grid; place-items: center; height: 74px; border-radius: 22px; } .h-swatch.sel { background: var(--bg-deep); box-shadow: inset 0 -5px 0 var(--on-bg); } .h-swatch b { position: absolute; right: 8px; top: 4px; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--tile); color: var(--ink); }
 .h-shop { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; margin: 0 -16px calc(var(--sb) * -1 - 14px); padding: 42px 16px calc(var(--sb) + 20px); display: flex; flex-direction: column; gap: 14px; } .h-shop::-webkit-scrollbar { display: none; }
 .h-shop button:not(.h-textbtn) { text-align: left; background: var(--tile); color: var(--ink); border-radius: 28px; box-shadow: inset 0 -7px 0 var(--band); transition: transform .28s var(--spring); } .h-shop button:not(.h-textbtn):active { transform: scale(1.02, .95); }
 .h-starter { position: relative; display: flex; align-items: flex-end; gap: 6px; padding: 16px 16px 22px 124px; min-height: 142px; flex: none; } .h-starter-art { position: absolute; left: -6px; top: -26px; } .h-starter-text { flex: 1; display: grid; gap: 2px; align-self: center; font-size: 15px; } .h-starter h2 { font-size: 23px; margin-bottom: 4px; } .h-starter .h-price { position: absolute; right: 14px; bottom: 20px; }
 .h-packs { display: grid; grid-template-columns: 1fr 1.15fr 1.35fr; gap: 8px; align-items: end; flex: none; margin-top: 22px; } .h-shop .h-pack { position: relative; display: grid; justify-items: center; text-align: center; gap: 3px; padding: 52px 4px 17px; font-size: 15px; } .h-pack.pearls_m { padding-top: 68px; } .h-pack.pearls_l { padding-top: 84px; } .h-pack strong { font-size: 27px; font-weight: 400; line-height: 1; } .h-pack.pearls_l strong { font-size: 36px; } .h-pack .h-price { margin-top: 8px; padding-inline: 11px; }
 .h-heap { position: absolute; left: 50%; top: 26px; } .pearls_m .h-heap { top: 34px; } .pearls_l .h-heap { top: 46px; } .h-heap i { position: absolute; translate: -50% -50%; }
+.h-shop .demo { margin: -26px 0 16px; } .h-starter.twin .h-starter-art { left: 10px; top: 14px; }
 .h-noads { display: flex; align-items: center; gap: 12px; padding: 14px 14px 20px; font-size: 14px; flex: none; } .h-noads h2 { font-size: 20px; margin-bottom: 4px; }
 .h-notice { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 20px; background: var(--bg-deep); } .h-notice svg { flex: none; } .h-fine { font-size: 14px; text-align: center; text-wrap: balance; }
 
@@ -161,6 +169,8 @@
 .h-tier { display: grid; grid-template-columns: 1fr 56px 1fr; height: 84px; align-items: center; } .h-tier-cell { height: 72px; display: grid; place-items: center; border-radius: 24px; } .h-tier-cell:not(:empty) { background: var(--cell); } .h-tier.on .h-tier-cell:not(:empty) { background: var(--tile); box-shadow: inset 0 -6px 0 var(--band); padding-bottom: 5px; }
 .h-tier:not(.on) .h-claim > svg { opacity: .8; }
 .h-pipe { position: relative; height: 84px; display: grid; place-items: center; } .h-pipe::before, .h-pipe i { content: ''; position: absolute; left: 50%; width: 18px; margin-left: -9px; top: 0; bottom: 0; background: var(--bg); } .h-pipe i { background: var(--goo); transform: scaleY(var(--f)); transform-origin: 50% 0; } .h-pipe b { position: relative; min-width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; background: var(--bg); font-weight: 400; font-size: 17px; } .h-tier.on .h-pipe b { background: var(--goo); color: var(--on-goo); box-shadow: inset 0 -4px 0 var(--goo-dark); }
+.h-track.one .h-tier { grid-template-columns: 1fr 56px; max-width: 300px; margin: 0 auto; } .h-pass-head h2 small { margin-left: 8px; font: 600 15px/1 var(--text); opacity: .85; }
+.h-soon { align-items: flex-start; font-size: 15px; background: var(--rubber); color: var(--ink); } .h-soon b { font-weight: 800; }
 .h-track-end { text-align: center; font-size: 15px; padding: 14px 20px; text-wrap: balance; }
 
 /* ---------- settings ---------- */
@@ -177,6 +187,8 @@
 .h-daychart { margin-top: 12px; flex: none; } .h-daychart h2 { font-size: 21px; margin-bottom: 8px; } .h-spark { display: block; width: 100%; } .h-spark .area { fill: var(--goo-light); } .h-spark .line { fill: none; stroke: var(--goo); stroke-width: 6; stroke-linecap: round; } .h-spark circle { fill: var(--goo-dark); } .h-spark .top { fill: var(--goo-dark); stroke: #fff; stroke-width: 4; }
 
 @media (max-height: 640px) {
+  .h-swatches.many { grid-template-columns: repeat(7, 1fr); } .h-swatches.many .h-swatch { height: 50px; } .h-swatches.many svg:not(b svg) { width: 36px; height: 36px; }
+  .h-pass-head p { display: none; } .h-pass-head h2 { margin-bottom: 8px; } .h-pass-art { width: 76px; } .h-pass-art svg { width: 76px; height: 76px; } .h-soon { padding: 9px 12px; }
   .h-nag, .h-daily-tip { display: none; }
   .h-toys { bottom: 74px; } .h-pool { bottom: 22px; } .h-nav button { min-height: 54px; } .h-deck { padding-bottom: calc(var(--sb) + 4px); }
   .h-who { padding-top: 8px; gap: 6px; } .h-who h1 { font-size: 28px; } .h-who .h-ability { font-size: 16px; } .h-setup-stage { flex-basis: 150px; }

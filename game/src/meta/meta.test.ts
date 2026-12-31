@@ -3,12 +3,12 @@ import { BRAND } from '../contract/brand';
 import { engine } from '../engine/index';
 import { SKINS } from '../contract/theme';
 import type { CompanionId } from '../contract/types';
-import { HATCH, MAX_LEVEL, SKIN_PRICE, levelForXp, runPay, tankRate, xpForLevel } from './economy';
-import { meta } from './index';
-import { PASS_TIER_XP, passTiers, seasonOf } from './pass';
+import { HATCH, MAX_LEVEL, SKIN_PRICE, grimeBonus, levelForXp, mutationsAt, runPay, tankRate, xpForLevel } from './economy';
+import { dareKind, findDare, lostDaily, meta, restoreOwned } from './index';
+import { PASS_STOP_MS, PASS_TIER_XP, passTiersOf, seasonOf } from './pass';
 import { TEMPLATES, rollQuests } from './quests';
-import { decodeSave, freshProfile } from './save';
-import { buildGrid, cleanName, dailyNumberOf } from './share';
+import { decodeRun, decodeSave, freshProfile } from './save';
+import { buildDareLink, buildGrid, cleanName, dailyNumberOf } from './share';
 import { finished, memoryStore, testClock } from './testkit';
 import { dayNumber, isDayKey, weekKey } from './time';
 
@@ -62,6 +62,24 @@ describe('levels and features', () => {
     expect(me()).toMatchObject({ wins: 1, grimeUnlocked: 1 });
     meta.finishRun(finished({ won: true, grime: 1, stats: { stagesCleared: 12, bossesBeaten: 3 } }));
     expect(me().grimeUnlocked).toBe(2);
+  });
+  test('the first win on each grime level pays pearls once, level 10 included', () => {
+    const win = (grime: number) => meta.finishRun(finished({ won: true, grime, stats: { stagesCleared: 12, bossesBeaten: 3 } })).firstGrime;
+    expect(win(0)).toBeUndefined();
+    for (let g = 1; g <= 10; g++) { expect(win(g)).toEqual({ level: g, n: 10 }); expect(win(g)).toBeUndefined(); }
+    expect(win(1)).toBeUndefined();
+  });
+  test('levels 6 to 17 each add one mutation to the draw, and the result says which', () => {
+    for (let l = 6; l <= 17; l++) expect(mutationsAt(l).length - mutationsAt(l - 1).length, `level ${l}`).toBe(1);
+    expect(mutationsAt(17)).toHaveLength(Object.keys(engine.mutations).length);
+    expect(meta.openMutations()).not.toContain('fusewarm');
+    const seen: string[] = [];
+    while (me().level < 8) seen.push(...meta.finishRun(finished({ stats: { stagesCleared: 6, bossesBeaten: 1 } })).mutations);
+    expect(seen).toEqual(expect.arrayContaining(['fusewarm', 'vacuum']));
+    expect(meta.openMutations()).toContain('fusewarm');
+  });
+  test('every grime level pays more than the one before', () => {
+    for (let g = 1; g <= 10; g++) expect(grimeBonus(g)).toBeGreaterThan(grimeBonus(g - 1));
   });
   test('pay matches the design targets', () => {
     expect(runPay(finished({ stats: { stagesCleared: 1, score: 200, bonusDone: 0 } })).globs).toBeCloseTo(47, -1);
@@ -164,6 +182,53 @@ describe('saving', () => {
     mem.data.set('meta.run', '{"v":1,"seed":"x"');
     expect(await meta.loadRun()).toBeNull();
   });
+  test('a run save with names this build does not know is refused, not shown', () => {
+    const s = finished({ seed: 'old' });
+    expect(decodeRun(JSON.stringify(s))).toEqual(s);
+    const bad = (change: (x: any) => void) => { const c = structuredClone(s); change(c); return decodeRun(JSON.stringify(c)); };
+    expect(bad((c) => { c.mutations = [{ id: 'removedone', n: 1 }]; })).toBeNull();
+    expect(bad((c) => { c.ability.companion = 'ghostly'; })).toBeNull();
+    expect(bad((c) => { c.phase = { t: 'disco' }; })).toBeNull();
+    expect(bad((c) => { c.phase = { t: 'mutation', options: ['gone'], source: 'boss' }; })).toBeNull();
+    expect(bad((c) => { c.stage.cleaner = { id: 'ghost', mini: false, intent: null, frozen: 0 }; })).toBeNull();
+    expect(bad((c) => { c.deck = [{ uid: 1, pips: Array(9).fill(0), lit: [], kind: 'wobble', dirs: [] }]; })).toBeNull();
+    expect(bad((c) => { c.stage.board[3] = { uid: 1, pips: [9, 0, 0, 0, 0, 0, 0, 0, 0], lit: [], kind: 'plain', dirs: [] }; })).toBeNull();
+    expect(bad((c) => { c.stage.world = 1; })).not.toBeNull();
+  });
+  test('the reward reaches the disk before the finished run leaves it', async () => {
+    const s = finished({ seed: 'order' });
+    meta.saveRun(s); await meta.flush();
+    const { set, remove } = mem.storage, log: string[] = [];
+    mem.storage.set = (k, v) => { log.push(`set ${k}`); return set(k, v); };
+    mem.storage.remove = (k) => { log.push(`remove ${k}`); return remove(k); };
+    meta.saveRun(null); meta.finishRun(s); await meta.flush();
+    expect(log.indexOf('set meta.profile')).toBeGreaterThan(-1);
+    expect(log.indexOf('remove meta.run')).toBeGreaterThan(log.indexOf('set meta.profile'));
+  });
+  test('a run stays on the disk while its reward cannot be written', async () => {
+    const s = finished({ seed: 'stuck' });
+    meta.saveRun(s); await meta.flush();
+    const set = mem.storage.set;
+    mem.storage.set = () => Promise.reject(new Error('full'));
+    meta.finishRun(s); await meta.flush();
+    expect(mem.data.has('meta.run')).toBe(true);
+    mem.storage.set = set; await meta.flush();
+    expect(mem.data.has('meta.run')).toBe(false);
+  });
+  test('two tabs: the newest one writes, the older one stops', async () => {
+    meta.setSettings({ name: 'First' }); await meta.flush();
+    vi.resetModules();
+    const other = await import('./index');
+    await other.meta.load(mem.storage, clock.now);
+    other.meta.grant('pearls_m'); await other.meta.flush();
+    meta.setSettings({ music: 0.1 }); meta.saveRun(finished()); await meta.flush();
+    const { stale } = await import('./index');
+    expect(stale.value).toBe(false);
+    expect(mem.data.has('meta.run')).toBe(false);
+    await load();
+    expect(me()).toMatchObject({ pearls: 220, purchases: ['pearls_m'] });
+    expect(me().settings).toMatchObject({ name: 'First', music: 0.7 });
+  });
   test('reset clears everything', async () => {
     meta.finishRun(finished()); await meta.resetAll(); await load();
     expect(me().runs).toBe(0);
@@ -226,6 +291,36 @@ describe('daily and streak', () => {
     expect(meta.finishDaily(s, []).date).toBe('2027-03-03');
     expect(meta.dailyPlayed()).toBe(false);
     playDaily(); expect(me().daily.streak).toBe(2);
+  });
+  test('a Daily left half-played overnight keeps the streak waiting for it', async () => {
+    for (let i = 0; i < 5; i++) { playDaily(); clock.addDays(1); }
+    const s = finished({ mode: 'daily', seed: meta.today() }), { freezes } = me().daily;
+    meta.saveRun(s); await meta.flush();
+    clock.addDays(1, 9); await load(); await meta.loadRun();
+    expect(meta.useFreezeIfNeeded()).toBe(false);
+    expect(me().daily).toMatchObject({ streak: 5, freezes });
+    meta.finishDaily(s, []); expect(me().daily).toMatchObject({ streak: 6, freezes });
+    expect(meta.finishRun(s).globs).toBe(50 + 10 * 6);
+  });
+  test('thrown away instead, that day counts as missed after all', async () => {
+    playDaily(); clock.addDays(1);
+    meta.saveRun(finished({ mode: 'daily', seed: meta.today() }));
+    clock.addDays(1); expect(meta.useFreezeIfNeeded()).toBe(false);
+    meta.saveRun(null); expect(meta.useFreezeIfNeeded()).toBe(true);
+    expect(me().daily.freezes).toBe(0);
+  });
+  test('a Daily finished very late never takes the place of the one of that day', async () => {
+    const s = finished({ mode: 'daily', seed: meta.today() });
+    meta.saveRun(s); await meta.flush();
+    clock.addDays(9);
+    expect(meta.finishDaily(s, []).date).toBe('2027-03-03');
+    expect(meta.dailyPlayed()).toBe(false);
+  });
+  test('a Daily older than a week is thrown away', async () => {
+    meta.saveRun(finished({ mode: 'daily', seed: meta.today() })); await meta.flush();
+    clock.addDays(7); await load(); expect(await meta.loadRun()).not.toBeNull(); expect(lostDaily.value).toBe(false);
+    clock.addDays(1); await load(); expect(await meta.loadRun()).toBeNull(); expect(lostDaily.value).toBe(true);
+    await meta.flush(); expect(mem.data.has('meta.run')).toBe(false);
   });
   test('practice is not recorded', () => {
     expect(meta.finishDaily(finished({ mode: 'practice', seed: meta.today() }), [1]).grid).toContain('🟦🟦⬜⬜⬜');
@@ -356,7 +451,7 @@ describe('shop', () => {
     expect(me()).toMatchObject({ pearls: p.pearls, noAds: true, purchases: ['starter', 'noads'] });
     expect(me().skins).toContain('candy');
     meta.grant('pearls_s'); meta.grant('pearls_s');
-    expect(me().pearls).toBe(p.pearls + 160);
+    expect(me().pearls).toBe(p.pearls + 240);
     meta.grant('pass'); expect(me().pass.premium).toBe(true);
   });
 });
@@ -364,10 +459,12 @@ describe('shop', () => {
 describe('splat pass', () => {
   const earn = (tier: number) => { while (meta.passTier().tier < tier) meta.finishRun(finished({ stats: { stagesCleared: 11, bossesBeaten: 2 } })); };
   test('tracks: 30 tiers, premium everywhere, no power on the paid side', () => {
-    expect(passTiers).toHaveLength(30);
-    for (const t of passTiers) { expect(t.premium).not.toBeNull(); expect(['pearls', 'skin', 'freeze']).toContain(t.premium!.kind); }
+    for (const season of ['s1', 's2', 's3', 's4']) expect(passTiersOf(season)).toHaveLength(30);
+    expect(meta.passTiers).toBe(passTiersOf(me().pass.season));
+    for (const t of ['s1', 's2', 's3'].flatMap(passTiersOf)) { expect(t.premium).not.toBeNull(); expect(['pearls', 'skin', 'freeze']).toContain(t.premium!.kind); }
   });
   test('claims need the tier, the track and happen once', () => {
+    clock.set(2026, 12, 8); meta.refreshQuests();
     earn(6);
     expect(meta.passTier()).toMatchObject({ need: PASS_TIER_XP });
     expect(meta.claimPass(1, false)).toEqual({ kind: 'globs', n: 80 }); expect(meta.claimPass(1, false)).toBeNull();
@@ -376,7 +473,7 @@ describe('splat pass', () => {
     expect(meta.claimPass(1, true)).toEqual({ kind: 'skin', id: 'rainbow' });
   });
   test('season change pays what was earned and starts clean', () => {
-    earn(5); meta.grant('pass');
+    clock.set(2026, 12, 8); meta.refreshQuests(); earn(5); meta.grant('pass');
     const end = meta.seasonEnds();
     expect(end).toBeGreaterThan(clock.now()); expect(end - clock.now()).toBeLessThanOrEqual(28.1 * 86400_000);
     clock.addMs(end - clock.now()); meta.refreshQuests();
@@ -390,7 +487,22 @@ describe('splat pass', () => {
     clock.addDays(-365); meta.refreshQuests();
     expect(me().pass).toMatchObject({ season, premium: true });
   });
-  test('seasons are 28 days', () => { expect(seasonOf('2026-12-07')).toBe('s1'); expect(seasonOf('2027-01-03')).toBe('s1'); expect(seasonOf('2027-01-04')).toBe('s2'); });
+  test('two seasons in a row never sell the same skin', () => {
+    const skins = (s: string) => passTiersOf(s).flatMap((t) => [t.free, t.premium]).flatMap((r) => (r?.kind === 'skin' ? [r.id] : []));
+    expect(skins('s1')).toEqual(['rainbow', 'ghost', 'gold']);
+    for (const s of ['s1', 's2', 's3', 's4']) for (const id of skins(s)) expect(skins(`s${Number(s[1]) + 1}`)).not.toContain(id);
+    for (const s of ['s2', 's3']) for (const id of skins(s)) expect(SKIN_PRICE[id]).toEqual({ pass: true });
+  });
+  test('a pass that arrives when the season is nearly over opens the next one too', async () => {
+    clock.addMs(meta.seasonEnds() - clock.now() - PASS_STOP_MS + 60_000);
+    const season = me().pass.season;
+    meta.grant('pass'); expect(me().pass.premium).toBe(true);
+    await meta.flush(); await load();
+    clock.addDays(4); meta.refreshQuests();
+    expect(me().pass.season).not.toBe(season); expect(me().pass.premium).toBe(true);
+    clock.addDays(28); meta.refreshQuests(); expect(me().pass.premium).toBe(false);
+  });
+  test('seasons are 28 days', () => { expect(seasonOf('2026-12-28')).toBe('s1'); expect(seasonOf('2027-01-24')).toBe('s1'); expect(seasonOf('2027-01-25')).toBe('s2'); });
 });
 
 describe('interstitials', () => {
@@ -404,16 +516,30 @@ describe('interstitials', () => {
     meta.finishRun(finished({ revived: true })); expect(meta.shouldInterstitial()).toBe(false);
     meta.finishRun(finished()); expect(meta.shouldInterstitial()).toBe(true);
     await meta.flush(); await load(); expect(meta.shouldInterstitial()).toBe(false);
+    const again = finished(); again.x.revived = 1;
+    meta.finishRun(again); expect(meta.shouldInterstitial()).toBe(false);
     meta.finishRun(finished()); meta.grant('pearls_s'); expect(meta.shouldInterstitial()).toBe(false);
+  });
+});
+
+describe('restoring', () => {
+  test('any old purchase brings back "no more ads", only lasting ones bring their contents', () => {
+    expect(restoreOwned([])).toBe(false); expect(me().noAds).toBe(false);
+    expect(restoreOwned(['pearls_l', 'pass'])).toBe(true);
+    expect(me()).toMatchObject({ noAds: true, pearls: 0 }); expect(me().pass.premium).toBe(false);
+    restoreOwned(['starter']); restoreOwned(['starter']);
+    expect(me()).toMatchObject({ pearls: 120, purchases: ['starter'] });
   });
 });
 
 describe('sharing', () => {
   const params = (link: string) => new URL(link).searchParams;
+  const page = 'https://play.test/oozle/';
+  beforeEach(() => { vi.stubGlobal('location', new URL(page)); return () => vi.unstubAllGlobals(); });
   test('dare round trip', () => {
     meta.setSettings({ name: 'Zoë <i>O</i>' });
     const link = meta.dareLink('2027-03-03', 12480);
-    expect(link.startsWith(BRAND.shareUrl)).toBe(true);
+    expect(link.startsWith(BRAND.shareUrl || page)).toBe(true);
     expect(meta.parseDare(params(link))).toEqual({ seed: '2027-03-03', score: 12480, name: 'Zoë O' });
     meta.setSettings({ name: '' });
     expect(meta.parseDare(params(meta.dareLink('abc', -4)))).toEqual({ seed: 'abc', score: 0, name: 'A friend' });
@@ -427,6 +553,34 @@ describe('sharing', () => {
     for (const bad of ['', 'x', '<script>', 'a.1.b', '%00', token + 'A', token.slice(1), 'A'.repeat(5000)]) expect(meta.parseDare(new URLSearchParams({ dare: bad }))).toBeNull();
     expect(meta.parseDare(new URLSearchParams())).toBeNull();
   });
+  test('nowhere to link to: no link, and the code alone is enough', () => {
+    vi.stubGlobal('location', undefined);
+    if (!BRAND.shareUrl) expect(meta.dareLink('abc', 5)).toBe('');
+    meta.setSettings({ name: 'Ada' });
+    const link = buildDareLink('abc', 5, 'Ada', page), code = params(link).get('dare')!;
+    const dare = { seed: 'abc', score: 5, name: 'Ada' };
+    expect(findDare(code)).toEqual(dare);
+    expect(findDare(`Ada made a mess worth 5. Same tiles, same board.\nDare code: ${code}`)).toEqual(dare);
+    expect(findDare(link)).toEqual(dare);
+    expect(findDare('no code in this perfectly-ordinary message')).toBeNull();
+  });
+  test('a dare on the live Daily is never a rehearsal', () => {
+    expect(dareKind('2027-03-03', '2027-03-03', false)).toBe('official');
+    expect(dareKind('2027-03-03', '2027-03-03', true)).toBe('dare');
+    expect(dareKind('2027-03-02', '2027-03-03', false)).toBe('dare');
+    expect(dareKind('2027-03-04', '2027-03-03', false)).toBe('later'); // sent from a time zone ahead
+    expect(dareKind('2027-05-04', '2027-03-03', false)).toBe('never');
+    expect(dareKind('k3j4h5', '2027-03-03', false)).toBe('dare');
+  });
+  test('names keep joined emoji whole and always fit the link', () => {
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
+    expect(cleanName(`${family} Al`)).toBe(`${family} Al`);
+    expect(cleanName('a\u200Db')).toBe('ab');
+    for (const name of [family.repeat(12), '漢'.repeat(30), 'W'.repeat(30)]) {
+      const back = meta.parseDare(params(buildDareLink('2027-03-03', 1_000_000_000, name, page)));
+      expect(back?.name).toBe(cleanName(name)); expect(back!.name.length).toBeGreaterThan(0);
+    }
+  });
   test('names', () => {
     expect(cleanName('<img src=x onerror=alert(1)>Bob')).toBe('Bob');
     expect(cleanName('a\u202Eb\n\tc&"')).toBe('abc');
@@ -434,11 +588,12 @@ describe('sharing', () => {
   });
   test('share text', () => {
     reachLevel(3); playDaily(); clock.addDays(1);
-    const text = meta.shareText(playDaily([0, 2, 4], 3000));
-    expect(text.split('\n')).toEqual([`${BRAND.name} Daily Splat #63`, '3,000 pts · goo of 18 · 2 day streak', '🟩⬜⬜⬜⬜', '🟪🟪🟪⬜⬜', '🟥🟥🟥🟥🟥', '🟨🟨🟨🟨⬜', BRAND.shareUrl]);
+    const text = meta.shareText(playDaily([0, 2, 4], 9500));
+    expect(text.split('\n')).toEqual([`${BRAND.name} Daily Splat #64`, '9,500 pts · goo of 18 · 2 day streak', '🟩⬜⬜⬜⬜', '🟪🟪🟪⬜⬜', '🟥🟥🟥🟥🟥', '🟨🟨🟨🟨⬜']);
     expect(buildGrid([], 0)).toBe('⬜⬜⬜⬜⬜');
   });
   test('day numbers agree with the engine', () => {
+    expect(dailyNumberOf('2026-12-31')).toBe(1); expect(dailyNumberOf('2027-01-01')).toBe(2);
     for (const [y, m, d] of [[2026, 12, 31], [2027, 1, 1], [2027, 4, 1], [2028, 3, 1]]) {
       const date = new Date(y, m - 1, d, 12);
       expect(dailyNumberOf(engine.dailySeed(date))).toBe(engine.dailyNumber(date));

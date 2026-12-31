@@ -1,24 +1,28 @@
 /** Meta-progression: owns the profile, the clock rules and every payout. */
 import { computed, signal } from '@preact/signals';
+import type { ProductId } from '../contract/api';
 import type { DailyResult, Feature, MetaApi, Profile, Reward, RunSummary } from '../contract/meta';
 import type { MutationId, RunState } from '../contract/types';
 import {
-  AD_FREE_RUNS, AD_GAP_MS, DAILY_PASS_XP, DAILY_XP, DUPLICATE_SKIN_PEARLS, FEATURE_LEVEL, FIRST_RUN_MIN_GLOBS, HATCH, MAX_FREEZES, PRODUCT_GRANTS, QUEST_PASS_XP,
-  SKIN_PRICE, TANK_HOURS, TANK_OPENING_HOURS, WEEKLY_NEED, WEEKLY_REWARD, dailyReward, friendlyPay, levelCost, levelForXp, levelReward, runPay, tankRate, wonRun, xpForLevel,
+  AD_FREE_RUNS, AD_GAP_MS, DAILY_PASS_XP, DAILY_XP, DUPLICATE_SKIN_PEARLS, FEATURE_LEVEL, FIRST_RUN_MIN_GLOBS, HATCH, MAX_FREEZES, PERMANENT, PRODUCT_GRANTS, QUEST_PASS_XP, GRIME_WIN_PEARLS,
+  SKIN_PRICE, TANK_HOURS, TANK_OPENING_HOURS, WEEKLY_NEED, WEEKLY_REWARD, dailyReward, friendlyPay, levelCost, levelForXp, levelReward, mutationsAt, runPay, tankRate, wonRun, xpForLevel,
 } from './economy';
 import type { Pay } from './economy';
-import { PASS_MAX_XP, passProgress, passTiers, seasonEnd, seasonOf } from './pass';
+import { PASS_MAX_XP, PASS_STOP_MS, passProgress, passTiersOf, seasonEnd, seasonNo, seasonOf } from './pass';
 import { featOf, progressQuest, rollQuests } from './quests';
-import { KEYS, MAX_RESULTS, Writer, cleanSettings, decodeRun, decodeSave, encodeSave, freshLedger, freshProfile } from './save';
+import { KEYS, MAX_RESULTS, OWNER, Writer, cleanSettings, decodeRun, decodeSave, encodeSave, freshLedger, freshProfile } from './save';
 import type { Ledger, Storage } from './save';
 import { buildDareLink, buildGrid, buildShareText, readDare } from './share';
-import { HOUR, dayFromNumber, dayKey, dayNumber, daysBetween, weekKey } from './time';
+import { HOUR, dayFromNumber, dayKey, dayNumber, daysBetween, isDayKey, weekKey } from './time';
 
 export { PRODUCT_GRANTS, WEEKLY_NEED, WEEKLY_REWARD, dailyReward, levelReward } from './economy';
-export { dailyNumberOf } from './share';
+export { PASS_STOP_MS, PASS_WARN_MS, seasonNo } from './pass';
+export { dailyNumberOf, dareKind, findDare } from './share';
 
 /** A clock that is this many days behind our records was wrong before, not now. Less is just travel. */
 const CLOCK_SLACK_DAYS = 2;
+/** A half-played Daily can be finished for this long; after that it is thrown away. */
+export const DAILY_KEEPS_DAYS = 7;
 const FEATURES = Object.keys(FEATURE_LEVEL) as Feature[];
 
 let now: () => number = Date.now;
@@ -33,6 +37,18 @@ let lastDaily: { date: string; summary: RunSummary } | null = null;
 let doubled = new WeakSet<RunSummary>();
 
 const profile = signal<Profile>(freshProfile(Date.now()));
+
+/** True once a newer tab has taken over this save. From then on nothing here is written. */
+export const stale = signal(false);
+/** Set when loadRun() threw away a Daily that was too old to finish. */
+export const lostDaily = signal(false);
+const me = Math.random().toString(36).slice(2) + Date.now().toString(36);
+/** Looks who owns the save; call it whenever the tab comes back or the storage changed. */
+export async function checkOwner(): Promise<boolean> {
+  const owner = await store?.get(OWNER).catch(() => null);
+  if (owner && owner !== me) stale.value = true;
+  return !stale.value;
+}
 
 const persist = () => writer?.put(KEYS.profile, () => encodeSave({ profile: profile.value, ledger }));
 
@@ -92,7 +108,7 @@ function addXp(p: Profile, n: number): void {
 const addPassXp = (p: Profile, n: number) => { p.pass.xp = Math.min(PASS_MAX_XP, p.pass.xp + n); };
 
 function claimTier(p: Profile, tier: number, premium: boolean): Reward | null {
-  const t = passTiers[tier - 1];
+  const t = passTiersOf(p.pass.season)[tier - 1];
   const reward = premium ? t?.premium : t?.free;
   const done = premium ? p.pass.claimedPremium : p.pass.claimedFree;
   if (!reward || tier > passProgress(p.pass.xp).tier || done.includes(tier) || (premium && !p.pass.premium)) return null;
@@ -107,7 +123,7 @@ function rollSeason(p: Profile, day: string): boolean {
   const { season: old, ...rest } = p.pass;
   if (old) {
     // Nothing that was earned is lost when a season ends.
-    for (const t of passTiers) { claimTier(p, t.tier, false); claimTier(p, t.tier, true); }
+    for (const t of passTiersOf(old)) { claimTier(p, t.tier, false); claimTier(p, t.tier, true); }
     ledger.passes[old] = { ...rest, claimedFree: p.pass.claimedFree, claimedPremium: p.pass.claimedPremium };
     const free = Object.keys(ledger.passes).filter((s) => !ledger.passes[s].premium);
     for (const s of free.slice(0, -4)) delete ledger.passes[s];
@@ -171,6 +187,14 @@ function bridgeStreak(p: Profile, day: string): 'none' | 'frozen' | 'lost' {
   return 'frozen';
 }
 
+/** The day a Daily was dealt for: its seed starts with it. */
+const dayOf = (seed: string) => { const d = /\d{4}-\d\d-\d\d/.exec(seed)?.[0]; return isDayKey(d) ? d : null; };
+/** The day of a saved Daily that can still be finished. Its own day is not missed yet, so the streak waits for it. */
+function heldDaily(p: Profile): string | null {
+  const d = pendingRun?.mode === 'daily' ? dayOf(pendingRun.seed) : null;
+  return d && daysBetween(d, today()) >= 0 && !p.daily.results.some((r) => r.date === d) ? d : null;
+}
+
 // ---------- finishing games ----------
 const NO_PAY: Pay = { globs: 0, xp: 0, passXp: 0 };
 
@@ -206,7 +230,7 @@ function settle(p: Profile, state: RunState, amount: Pay, records: string[]): Ru
   addXp(p, amount.xp);
   return {
     ...amount, levelBefore, levelAfter: p.level, records, doubled: false,
-    unlocked: openFeatures(p).filter((f) => !open.includes(f)), questsProgressed: structuredClone(moved),
+    unlocked: openFeatures(p).filter((f) => !open.includes(f)), mutations: mutationsAt(p.level).filter((id) => !mutationsAt(levelBefore).includes(id)), questsProgressed: structuredClone(moved),
   };
 }
 
@@ -217,8 +241,8 @@ function finishRun(state: RunState): RunSummary {
   }
   const runId = [state.seed, state.stats.score, state.stats.plays, state.stats.pipsScored].join('|');
   const level = profile.value.level;
-  if (state.mode === 'run' && ledger.lastRun === runId) {
-    return lastSummary ?? { ...NO_PAY, levelBefore: level, levelAfter: level, records: [], unlocked: [], questsProgressed: [], doubled: true };
+  if (ledger.lastRun === runId) {
+    return lastSummary ?? { ...NO_PAY, levelBefore: level, levelAfter: level, records: [], unlocked: [], mutations: [], questsProgressed: [], doubled: true };
   }
   noteMet(state);
   let summary!: RunSummary;
@@ -232,11 +256,13 @@ function finishRun(state: RunState): RunSummary {
       amount.xp = Math.max(amount.xp, xpForLevel(2) - p.xp);
     }
     p.runs++;
-    if (wonRun(state)) {
+    const won = wonRun(state), firstWin = won && state.grime > 0 && p.grimeUnlocked <= state.grime;
+    if (won) {
       p.wins++;
-      p.grimeUnlocked = Math.max(p.grimeUnlocked, Math.min(10, state.grime + 1));
+      p.grimeUnlocked = Math.max(p.grimeUnlocked, Math.min(11, state.grime + 1));
     }
     summary = settle(p, state, amount, []);
+    if (firstWin) { p.pearls += GRIME_WIN_PEARLS; summary.firstGrime = { level: state.grime, n: GRIME_WIN_PEARLS }; }
     if (!hadGrime && p.wins > 0) { summary.unlocked.push('grime'); flag(p, 'feature:grime'); }
     for (const key of ledger.met.bosses) {
       const id = key.split(':')[1] as keyof Profile['beatenCleaners'];
@@ -246,21 +272,18 @@ function finishRun(state: RunState): RunSummary {
     // Quests open during a run: deal the first three now.
     rollCalendar(p);
   });
-  if (state.mode === 'run') {
-    ledger = { ...ledger, lastRun: runId, met: freshLedger().met };
-    adSlot = !state.stage.revived;
-    saveRun(null);
-    persist();
-  }
+  if (state.mode === 'run') adSlot = !state.stage.revived && !state.x.revived;
+  ledger = { ...ledger, lastRun: runId, ...(state.mode === 'run' ? { met: freshLedger().met } : {}) };
+  persist();
+  saveRun(null);
   lastSummary = summary;
   return summary;
 }
 
 function finishDaily(state: RunState, popTiers: number[]): DailyResult {
   const day = today();
-  const named = /\d{4}-\d\d-\d\d/.exec(state.seed)?.[0];
-  // A Daily finished after midnight still belongs to the day it was dealt for.
-  const date = named && Math.abs(daysBetween(named, day)) <= 7 ? named : day;
+  // A Daily always belongs to the day it was dealt for, however late it is finished.
+  const date = dayOf(state.seed) ?? day;
   const score = Math.max(state.stats.score, state.stage.score);
   const pops = popTiers.map((t) => Math.max(0, Math.min(4, Math.floor(t))));
   const result: DailyResult = { date, score, biggestGoo: Math.max(state.stats.biggestGoo, state.stage.biggestGoo), pops, grid: buildGrid(pops, score) };
@@ -270,7 +293,7 @@ function finishDaily(state: RunState, popTiers: number[]): DailyResult {
   if (earlier) {
     if (lastDaily?.date !== date) {
       const level = profile.value.level;
-      lastDaily = { date, summary: { ...NO_PAY, levelBefore: level, levelAfter: level, records: [], unlocked: [], questsProgressed: [], doubled: true } };
+      lastDaily = { date, summary: { ...NO_PAY, levelBefore: level, levelAfter: level, records: [], unlocked: [], mutations: [], questsProgressed: [], doubled: true } };
     }
     if (earlier.pops.length || !pops.length || earlier.score !== score) return earlier;
     update((p) => { p.daily.results = p.daily.results.map((r) => (r.date === date ? result : r)); });
@@ -308,6 +331,23 @@ function saveRun(state: RunState | null): void {
 }
 
 // ---------- shop ----------
+/** Opens the paid track. Bought twice, or arriving when the season is all but over (a parent said yes days later), it opens the next one too. */
+function openPass(p: Profile): void {
+  if (p.pass.premium || seasonEnd(today()) - now() <= PASS_STOP_MS) {
+    let n = seasonNo(p.pass.season) + 1;
+    while (ledger.passes[`s${n}`]?.premium) n++;
+    ledger.passes[`s${n}`] = { ...(ledger.passes[`s${n}`] ?? { xp: 0, claimedFree: [], claimedPremium: [] }), premium: true };
+  }
+  p.pass.premium = true;
+}
+/** What the store says was ever bought. Lasting things come back whole; the rest only brings back "no more ads", never the pearls again. */
+export function restoreOwned(ids: ProductId[]): boolean {
+  const known = ids.filter((id) => id in PRODUCT_GRANTS);
+  known.filter((id) => PERMANENT.includes(id) && !profile.value.purchases.includes(id)).forEach((id) => meta.grant(id));
+  if (known.length && !profile.value.noAds) update((p) => { p.noAds = true; });
+  return known.length > 0;
+}
+
 function spend(p: Profile, price: { globs?: number; pearls?: number }): boolean {
   const globs = price.globs ?? 0, pearls = price.pearls ?? 0;
   if (p.globs < globs || p.pearls < pearls) return false;
@@ -323,15 +363,19 @@ function tankState(p: Profile): { stored: number; cap: number; perHour: number; 
 }
 
 export const meta: MetaApi = {
-  profile, features, passTiers,
+  profile, features,
+  get passTiers() { return passTiersOf(profile.value.pass.season); },
 
   async load(storage, clock = Date.now) {
     now = clock;
     store = storage;
     const read = (key: string) => store!.get(key).catch(() => null);
+    // Take the save over before reading it, so an older tab cannot write in between.
+    stale.value = false; lostDaily.value = false;
+    await storage.set(OWNER, me).catch(() => {});
     const [main, backup] = [await read(KEYS.profile), await read(KEYS.backup)];
     const good = decodeSave(main, now()) ?? decodeSave(backup, now());
-    writer = new Writer(storage);
+    writer = new Writer(storage, checkOwner);
     if (good) writer.known(KEYS.profile, encodeSave(good));
     ledger = good?.ledger ?? freshLedger();
     pendingRun = null; adSlot = false; lastSummary = null; lastDaily = null; doubled = new WeakSet();
@@ -343,11 +387,16 @@ export const meta: MetaApi = {
   saveRun,
   async loadRun() {
     if (pendingRun) return pendingRun;
-    return decodeRun((await store?.get(KEYS.run).catch(() => null)) ?? null);
+    const s = decodeRun((await store?.get(KEYS.run).catch(() => null)) ?? null);
+    const dealt = s?.mode === 'daily' ? dayOf(s.seed) : null;
+    if (dealt && daysBetween(dealt, today()) > DAILY_KEEPS_DAYS) { lostDaily.value = true; saveRun(null); return null; }
+    return (pendingRun = s);
   },
 
   featureLevel: (f) => FEATURE_LEVEL[f],
   xpForLevel,
+  // whatever a player has met already stays in the draw
+  openMutations: () => [...new Set([...mutationsAt(profile.value.level), ...profile.value.seenMutations])],
   finishRun,
   doubleGlobs(s) {
     if (s.doubled || doubled.has(s)) return s;
@@ -422,7 +471,7 @@ export const meta: MetaApi = {
     let saved = false;
     update((p) => {
       const rolled = rollCalendar(p);
-      const outcome = bridgeStreak(p, today());
+      const outcome = bridgeStreak(p, heldDaily(p) ?? today());
       saved = outcome === 'frozen';
       return rolled || outcome !== 'none';
     });
@@ -436,7 +485,7 @@ export const meta: MetaApi = {
       const first = !p.purchases.includes(id);
       p.noAds = true;
       if (first) p.purchases.push(id);
-      if (id === 'pass') { rollCalendar(p); p.pass.premium = true; }
+      if (id === 'pass') { rollCalendar(p); openPass(p); }
       if (consumable || first) PRODUCT_GRANTS[id].forEach((r) => pay(p, r));
     });
   },
@@ -467,7 +516,7 @@ export const meta: MetaApi = {
   async resetAll() {
     await writer?.wipe();
     ledger = freshLedger();
-    pendingRun = null; adSlot = false; lastSummary = null; lastDaily = null;
+    pendingRun = null; adSlot = false; lastSummary = null; lastDaily = null; lostDaily.value = false;
     profile.value = freshProfile(now());
     update(rollCalendar);
     await writer?.flush();

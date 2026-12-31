@@ -7,6 +7,7 @@
  *   2. run the tile's special effect on the board as it is now;
  *   3. queue the affected tiles at mult +1 (spark: +2), up to CASCADE_MULT_CAP.
  *   Tiles are queued by uid, so they stay queued while they move and are skipped once they are gone.
+ *   No tile oozes more than OOZE_CAP times per action. chains.test.ts searches for ways around it.
  * FIZZ. The first scoring lights it, any later scoring blows its whole tile (once, however many Fizz it holds),
  *   as its own queue step. A lit pip stays lit when its tile is spun, shoved or swapped.
  * LEAVING. A deck tile that leaves the hand or board joins the discard as its pristine deck copy. Tiles that never
@@ -19,7 +20,8 @@
  * ABILITY. Every tile an Oozling changes on the board activates. Abilities do not charge themselves, and each use
  *   raises the price until the stage ends, so no combination can play forever.
  * CLEANERS. Tick after the hand refills. If the marked target is gone when the move lands, it misses; if it
- *   disappears earlier the cleaner marks something else and keeps its countdown.
+ *   disappears earlier the cleaner marks something else and keeps its countdown. Miss Feather alone gives up: a
+ *   filled cell is a miss, and she starts her countdown again.
  * FAILING. Only when no play fits, no pop is possible, and no ready ability could still score or earn a play.
  */
 export const BOARD = 5;
@@ -28,8 +30,13 @@ export const BASE = { plays: 12, pops: 3, tosses: 2 };
 export const DAILY = { plays: 14, pops: 3, tosses: 2 };
 export const REVIVE = { plays: 3, pops: 1 };
 
-export const CASCADE_LIMIT = 40;
-export const STRETCHY_LIMIT = 40;
+/** How often one tile may ooze in a single play, pop or ability. It keeps chains to a few bounces, however the arrows point. */
+export const OOZE_CAP = 2;
+export const STRETCHY_OOZES = 1;
+/** Safety net only: tiles that regrow are new tiles, so the cap alone does not bound a chain. */
+export const CASCADE_LIMIT = 60;
+/** A chain at least this long that ends because its tiles are spent gets a SLIPPED!; shorter ones just stop. */
+export const SLIP_STEPS = 6;
 export const CASCADE_MULT_CAP = 10;
 
 export const TIERS = [
@@ -49,7 +56,7 @@ export const SLICK_POP = 2;
 export const FIZZ_POINTS = 60;
 
 /** Stage targets for the 12-stage run at grime 0; every 4th is a boss. */
-export const TARGETS = [150, 250, 450, 740, 1050, 1450, 1900, 2350, 3100, 3900, 4800, 6100];
+export const TARGETS = [120, 220, 300, 530, 830, 1250, 1750, 2400, 3150, 4100, 5200, 6700];
 /** Endless: each stage past the run multiplies the target. */
 export const ENDLESS_GROWTH = 1.22;
 export const GRIMY_TARGET = 1.25;
@@ -58,8 +65,15 @@ export const RUN_STAGES = 12;
 
 export const FOAM_PLAYS = 3;
 /** Plays between cleaner moves; mini cleaners take one more. */
-export const CLEANER_PERIOD = { squeegee: 2, sponge: 2, spritz: 2, tumbles: 2, feather: 1, hoover: 2, plunger: 3, inspector: 2 } as const;
+export const CLEANER_PERIOD = { squeegee: 2, sponge: 3, spritz: 3, tumbles: 2, feather: 1, hoover: 2, plunger: 3, inspector: 2 } as const;
 export const SPONGE_PIPS = 4;
+export const FOAM_CELLS = 2;
+/** In the first world Big Soak and Spritz take smaller bites. */
+export const GENTLE = { spongePips: 2, foamCells: 1 };
+/** Who may guard the first world. Miss Feather waits until world 2: a blank tile every play buries a beginner. */
+export const FIRST_BOSSES = ['hoover', 'plunger', 'tumbles', 'squeegee', 'sponge', 'spritz'] as const;
+/** Boss targets by cleaner: the nastier the trick, the less there is to beat. */
+export const BOSS_TARGET = { squeegee: 1, sponge: 0.62, spritz: 0.75, tumbles: 1, feather: 0.9, hoover: 1.2, plunger: 1.15, inspector: 1 } as const;
 
 /** Ability price multiplier per use within one stage. */
 export const ABILITY_STEP = 1.6;
@@ -88,16 +102,17 @@ export const RARITY_WEIGHTS = {
 export type RarityTable = keyof typeof RARITY_WEIGHTS;
 
 /** Grime levels are cumulative: level N applies rules 1..N. */
+const more = (x: number): string => `${Math.round((x - 1) * 100)}%`;
+export const GRIME = { target1: 1.15, boss4: 1.15, duds5: 2, price6: 1.15, target7: 1.12 };
 export const GRIME_RULES = [
-  'Targets are 30% higher.',
+  `Targets are ${more(GRIME.target1)} higher.`,
   'Unused plays pay no crumbs.',
   'You start each stage with one toss fewer.',
-  'Boss targets are 50% higher.',
-  'Three limescale tiles with a single pip clog your deck.',
-  'Everything in the shop costs 25% more.',
-  'Targets are another 25% higher.',
+  `Boss targets are ${more(GRIME.boss4)} higher.`,
+  `${['No', 'One', 'Two', 'Three'][GRIME.duds5]} limescale tiles with a single pip clog your deck.`,
+  `Everything in the shop costs ${more(GRIME.price6)} more.`,
+  `Targets are another ${more(GRIME.target7)} higher.`,
   'The stage before each boss brings a small cleaner.',
   'Drafts offer one tile fewer.',
   'You have one play fewer in every stage.',
-] as const;
-export const GRIME = { target1: 1.3, boss4: 1.5, duds5: 3, price6: 1.25, target7: 1.25 };
+];

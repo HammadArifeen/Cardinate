@@ -9,9 +9,9 @@ import { meta } from '../../meta';
 import { fmt, go, tap } from '../store';
 import { Btn, TopBar } from '../kit';
 import { plural } from '../run/bits';
-import { shareResult } from '../run/shareCard';
-import { resumeRun, savedRun } from '../game';
-import { begin, dareFriend, dateOf, keyOf, me, midnight, span, useNow } from './shared';
+import { lastShot, shareResult } from '../run/shareCard';
+import { resumeRun, savedRun, summary } from '../game';
+import { begin, dareFriend, dateOf, enterDare, keyOf, me, midnight, span, useNow } from './shared';
 
 /** One column per pop, as tall as the pop was good. */
 export function MiniGrid({ r, size = 7 }: { r: DailyResult; size?: number }) {
@@ -48,13 +48,17 @@ function week() {
   return Array.from({ length: 7 }, (_, i) => { const key = back(today, 6 - i); return { key, today: key === today, state: played.has(key) ? 'played' : frozen.has(key) ? 'frozen' : 'empty', day: dateOf(key).toLocaleDateString('en-GB', { weekday: 'narrow' }) }; });
 }
 
-const share = (r: DailyResult) => void shareResult({ kind: 'daily', score: r.score, biggestGoo: r.biggestGoo, daily: r, seed: r.date });
+const share = (r: DailyResult) => {
+  // Straight after playing, the real board goes on the picture.
+  const shot = summary.value?.run.mode === 'daily' && summary.value.run.seed === r.date ? lastShot() : null;
+  void shareResult({ kind: 'daily', score: r.score, biggestGoo: r.biggestGoo, daily: r, seed: r.date, board: shot?.canvas, world: shot?.world });
+};
 
 export function Daily() {
   const p = me(), day = meta.today(), no = engine.dailyNumber(dateOf(day));
   const now = useNow(1000);
   const mine = p.daily.results.find((r) => r.date === day), best = p.daily.results.reduce((m, r) => Math.max(m, r.score), 0);
-  const half = savedRun.value?.mode === 'daily' ? savedRun.value : null;
+  const half = savedRun.value?.mode === 'daily' ? savedRun.value : null, late = !!half && half.seed !== day;
   const past = p.daily.results.filter((r) => r.date !== day).slice().reverse();
   // Everyone plays with the same helper at the same level, so scores mean the same thing.
   const play = (mode: 'daily' | 'practice') => begin({ mode, seed: day, companion: 'blip', companionLevel: 1, grime: 0 });
@@ -80,8 +84,9 @@ export function Daily() {
         </section>
       )}
       {!past.length && !mine && <div class="h-daily-tip"><p>Everybody gets these exact tiles today. One proper try, then practice as much as you like.</p><Oozling id="blip" size={150} mood="happy" /></div>}
+      <button type="button" class="h-textbtn h-code" onClick={tap(enterDare)}>I have a dare</button>
       <footer class="h-foot sticky">
-        {half ? <Btn wide size="big" onClick={() => void resumeRun()} sub={`${half.stage.plays} plays left`}>Finish your splat</Btn>
+        {half ? <Btn wide size="big" onClick={() => void resumeRun()} sub={late ? `From ${dateOf(half.seed).toLocaleDateString('en-GB', { weekday: 'long' })}. It still counts for that day` : plural(half.stage.plays, 'play') + ' left'}>Finish your splat</Btn>
           : mine ? <>
             <Btn wide size="big" icon="dare" onClick={() => dareFriend(day, mine.score)}>Dare a friend</Btn>
             <div class="row g8"><Btn kind="tile" class="grow" icon="share" onClick={() => share(mine)}>Share</Btn><Btn kind="tile" class="grow" onClick={() => play('practice')}>Practice</Btn></div>

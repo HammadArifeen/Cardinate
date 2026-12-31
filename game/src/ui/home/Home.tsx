@@ -7,14 +7,14 @@ import { BRAND } from '../../contract/brand';
 import { GooBlob, Icon, Logo, Oozling } from '../../art';
 import { TankScene } from '../../art/scenes';
 import { engine } from '../../engine';
-import { meta } from '../../meta';
+import { WEEKLY_NEED, dareKind, meta } from '../../meta';
 import { audio } from '../../audio';
 import { platform } from '../../platform';
 import { closeSheet, fmt, go, openSheet, sheet, tap, toast, type Route } from '../store';
 import { Bar, Btn } from '../kit';
 import { watchAd } from '../run/bits';
 import { resumeRun, savedRun } from '../game';
-import { pendingDare } from '../boot';
+import { dropDare, parkDare, pendingDare } from '../boot';
 import { Wallet, begin, comp, dateOf, fly, me, newSeed, nextUp, open, passReady, questsReady, savedLabel, savedNote, span, useNow } from './shared';
 import { Toys } from './tank';
 import { syncReminders } from './notify';
@@ -26,17 +26,23 @@ export const startTutorial = () => begin({ mode: 'run', seed: 'tutorial', compan
 function DareCard({ first }: { first: boolean }) {
   const d = pendingDare.value;
   if (!d) return null;
-  const drop = () => { pendingDare.value = null; closeSheet(); };
+  const kind = dareKind(d.seed, meta.today(), meta.dailyPlayed()), half = savedRun.value, daily = kind === 'official';
+  const accept = () => {
+    closeSheet();
+    // Today's splat is already half done: the dare joins it, the board does not start over.
+    if (daily && half?.mode === 'daily' && half.seed === d.seed) { void platform.storage.set('oozle.dare', JSON.stringify(d)).then(() => { dropDare(); return resumeRun(); }); return; }
+    begin({ mode: daily ? 'daily' : 'dare', seed: d.seed, companion: 'blip', companionLevel: 1, grime: 0 }, d, dropDare);
+  };
   return (
     <div class="h-dare">
       <div class="h-dare-art"><GooBlob size={176} mood="wow" /></div>
       <div class="panel col g12 center">
         <p>{d.name} made a mess worth</p>
         <strong class="num">{fmt(d.score)}</strong>
-        <p>Same tiles, same board. Beat it?</p>
-        <Btn wide size="big" onClick={() => { closeSheet(); begin({ mode: 'dare', seed: d.seed, companion: 'blip', companionLevel: 1, grime: 0 }, d, () => { pendingDare.value = null; }); }}>Beat {d.name}</Btn>
+        <p>{kind === 'later' ? 'Their day started before yours. This board opens here tomorrow.' : daily ? "It is today's splat. One try, and it counts." : 'Same tiles, same board. Beat it?'}</p>
+        {kind === 'later' ? <Btn wide size="big" onClick={() => { parkDare(); closeSheet(); }}>See you tomorrow</Btn> : <Btn wide size="big" onClick={accept}>Beat {d.name}</Btn>}
         {first ? <Btn wide kind="tile" class="h-ghost" onClick={() => { closeSheet(); startTutorial(); }}>Show me how to play first</Btn>
-          : <button type="button" class="h-textbtn ink" onClick={tap(drop, 'close')}>Not today</button>}
+          : <button type="button" class="h-textbtn ink" onClick={tap(() => { dropDare(); closeSheet(); }, 'close')}>Not today</button>}
       </div>
     </div>
   );
@@ -44,7 +50,8 @@ function DareCard({ first }: { first: boolean }) {
 function useDare(first: boolean) {
   const d = pendingDare.value, was = useRef(d);
   useEffect(() => {
-    if (!d) return;
+    // Someone halfway through learning the game is not asked again: the card waits until the first room is done.
+    if (!d || (!me().tutorialDone && savedRun.value)) return;
     // On a first launch the tutorial must not eat the dare, so the card comes back afterwards.
     const t = setTimeout(() => { if (!sheet.value) openSheet({ modal: true, sticky: true, body: () => <DareCard first={first} /> }); }, 500);
     was.current = d;
@@ -89,9 +96,11 @@ function Splash() {
 /* ---------- glob pool ---------- */
 function Pool() {
   useNow(20000);
-  const ref = useRef<HTMLButtonElement>(null), t = meta.tank(), full = t.stored >= t.cap, k = Math.sqrt(t.stored / t.cap);
+  const ref = useRef<HTMLButtonElement>(null), took = useRef(0), t = meta.tank(), full = t.stored >= t.cap, k = Math.sqrt(t.stored / t.cap);
   const take = () => {
-    if (!t.stored) { info(); return; }
+    // The second half of an excited double tap is not a question about ads.
+    if (!t.stored) { if (Date.now() - took.current > 1200) info(); return; }
+    took.current = Date.now();
     const got = meta.collectTank();
     audio.ui('reward'); platform.haptic('success');
     fly(ref.current!, 'glob', Math.min(14, 5 + Math.floor(got / 8)), 'globs');
@@ -130,7 +139,7 @@ const NAV: { f: Feature | null; to: Route; icon: IconName; label: string }[] = [
   { f: null, to: 'settings', icon: 'settings', label: 'Settings' },
 ];
 function Nav() {
-  const wait: Partial<Record<Route, boolean>> = { quests: questsReady() > 0 || (me().quests.weekDone >= 10 && !me().quests.weekClaimed), pass: passReady() > 0 };
+  const wait: Partial<Record<Route, boolean>> = { quests: questsReady() > 0 || (me().quests.weekDone >= WEEKLY_NEED && !me().quests.weekClaimed), pass: passReady() > 0 };
   return (
     <nav class="h-nav">
       {NAV.map(({ f, to, icon, label }) => {

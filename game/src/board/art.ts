@@ -1,7 +1,8 @@
 /** Stateless Canvas2D drawing in the Glaze style. Everything is centred on the origin unless it takes x,y. */
 import type { Dir, Tile } from '../contract/types';
 import { CRUMB, INK, RUBBER, RUBBER_DARK, type WorldTheme } from '../contract/theme';
-import { CRUMB_SHAPE, GLYPHS, GLYPH_SCALE, TILE_BAND, TILE_RADIUS, ZING, tabFor } from '../art/glyphs';
+import { CRUMB_SHAPE, GLYPHS, GLYPH_SCALE, TAB_EDGE, TILE_BAND, TILE_RADIUS, ZING, tabFor } from '../art/glyphs';
+import type { Spot } from './bubble';
 import { TAU, clamp, mix } from './util';
 
 export type G = CanvasRenderingContext2D;
@@ -30,19 +31,17 @@ export function drawTile(g: G, side: number, t: WorldTheme, tile: Tile) {
   g.fillStyle = mix(t.tile, t.tileBand, 0.62);
   for (let i = 0; i < 9; i++) if (!(tile.kind !== 'plain' && i === 4)) disc(g, ((i % 3) - 1) * side / 3, (((i / 3) | 0) - 1) * side / 3, side * 0.026);
   if (tile.kind === 'plain') return;
-  for (const d of tile.dirs) { g.save(); g.rotate(d * TAU / 4); stamp(g, tabFor(tile.kind), side, tabColour(t)); g.restore(); }
   if (!badged(tile)) stamp(g, GLYPHS[tile.kind], side * GLYPH_SCALE, INK);
 }
-/** second colour of special tiles: the room itself, so it never reads as goo or as danger */
-export const tabColour = (t: WorldTheme) => t.bg;
+/** pip in the middle of each side: the one an arrow of Dir 0..3 points across */
+export const EDGE_PIP = [1, 5, 7, 3] as const;
 
-/** Tabs that goo has flowed over, and the glyph badge of fused special tiles, go above the goo. */
+/** Arrows, and the glyph badge of fused special tiles, always lie on top of the goo: one ink arrow with a porcelain edge, everywhere. */
 export function drawOverlay(g: G, side: number, t: WorldTheme, tile: Tile, pulse: number) {
   if (tile.kind === 'plain') return;
-  const mid = [1, 5, 7, 3];
-  for (const d of tile.dirs as Dir[]) if (tile.pips[mid[d]]) {
-    g.save(); g.rotate(d * TAU / 4); stamp(g, tabFor(tile.kind), side, t.tile); g.restore();
-  }
+  const arrow = path(tabFor(tile.kind));
+  g.lineJoin = 'round'; g.lineWidth = TAB_EDGE; g.strokeStyle = t.tile; g.fillStyle = INK;
+  for (const d of tile.dirs) { g.save(); g.rotate(d * TAU / 4); g.scale(side / 100, side / 100); g.translate(-50, -50); if (tile.pips[EDGE_PIP[d]]) g.stroke(arrow); g.fill(arrow); g.restore(); }
   if (badged(tile)) {
     const i = badgeSpot(tile), k = 1 + pulse * 0.4;
     g.save(); g.translate(((i % 3) - 1) * side / 3, (((i / 3) | 0) - 1) * side / 3 - side * 0.01); g.scale(k, k);
@@ -227,26 +226,24 @@ export function drawText(g: G, s: string, x: number, y: number, size: number, fi
   if (e) { if (d) { g.strokeText(s, x, y + d); } g.strokeText(s, x, y); }
   g.fillStyle = fill; g.fillText(s, x, y);
 }
-/** Ink speech bubble. The tail tip is at (x,y); the body sits above it. */
-export function drawBubble(g: G, x: number, y: number, k: number, big: string, small: string, limit: { x0: number; x1: number; y0: number }, colours: { fill: string; text: string; sub: string }, fs = 24) {
-  if (k <= 0.02) return;
-  g.save();
+export function bubbleSize(g: G, big: string, small: string, fs: number): [number, number] {
   g.font = `${fs}px ${FONT}`; const wb = g.measureText(big).width;
   g.font = `15px ${FONT}`; const ws = small ? g.measureText(small).width : 0;
-  const w = Math.max(wb, ws) + 26, h = (small ? 18 : 0) + fs + 14, tail = 9;
-  const below = y - h - tail < limit.y0;
-  const cx = clamp(x, limit.x0 + w / 2, limit.x1 - w / 2);
-  g.translate(x, y); g.scale(k, k); g.translate(cx - x, 0);
-  const top = below ? tail : -h - tail;
+  return [Math.max(wb, ws) + 26, (small ? 18 : 0) + fs + 14];
+}
+/** Speech bubble centred on `at`, with its tail reaching for the tip. */
+export function drawBubble(g: G, at: Spot, w: number, h: number, k: number, big: string, small: string, colours: { fill: string; text: string; sub: string }, fs = 24) {
+  if (k <= 0.02) return;
+  const tx = at.tipX - at.x, ty = at.tipY - at.y, bx = clamp(tx, -w / 2 + 18, w / 2 - 18), by = clamp(ty, -h / 2 + 14, h / 2 - 14), len = Math.hypot(tx - bx, ty - by) || 1;
+  const nx = (-(ty - by) / len) * 9, ny = ((tx - bx) / len) * 9, outside = Math.abs(tx) > w / 2 || Math.abs(ty) > h / 2;
+  g.save(); g.translate(at.tipX, at.tipY); g.scale(k, k); g.translate(at.x - at.tipX, at.y - at.tipY);
   for (const [c, o] of [[mix(colours.fill, '#000000', 0.35), 4], [colours.fill, 0]] as const) {
-    g.fillStyle = c; rrect(g, -w / 2, top + o, w, h, 15); g.fill();
-    if (o && !below) continue;
-    g.beginPath(); const t = clamp(x - cx, -w / 2 + 16, w / 2 - 16), b = below ? top + 1 : top + h - 1;
-    g.moveTo(t - 9, b); g.lineTo(t, below ? 0 : o); g.lineTo(t + 9, b); g.fill();
+    g.fillStyle = c; rrect(g, -w / 2, -h / 2 + o, w, h, 15); g.fill();
+    if (outside && !o) { g.beginPath(); g.moveTo(bx + nx, by + ny); g.lineTo(tx, ty); g.lineTo(bx - nx, by - ny); g.fill(); }
   }
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = colours.text; g.font = `${fs}px ${FONT}`; g.fillText(big, 0, top + 8 + fs / 2);
-  if (small) { g.fillStyle = colours.sub; g.font = `15px ${FONT}`; g.fillText(small, 0, top + fs + 17); }
+  g.fillStyle = colours.text; g.font = `${fs}px ${FONT}`; g.fillText(big, 0, -h / 2 + 8 + fs / 2);
+  if (small) { g.fillStyle = colours.sub; g.font = `15px ${FONT}`; g.fillText(small, 0, -h / 2 + fs + 17); }
   g.restore();
 }
 

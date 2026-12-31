@@ -5,13 +5,13 @@ import { BRAND } from '../../contract/brand';
 import { GooBlob, Icon, Logo } from '../../art';
 import { meta } from '../../meta';
 import { audio } from '../../audio';
-import { platform, privacyOptionsRequired, showPrivacyOptions } from '../../platform';
+import { platform, privacyOptionsRequired, sells, showPrivacyOptions } from '../../platform';
 import { version } from '../../../package.json';
 import { fmt, go, tap, toast } from '../store';
 import { Btn, Switch, TopBar } from '../kit';
 import { savedRun } from '../game';
 import { plural } from '../run/bits';
-import { ask, askName, dateOf, me, open } from './shared';
+import { ask, askName, dateOf, enterDare, me, open } from './shared';
 import { startTutorial } from './Home';
 import { syncReminders } from './notify';
 import { restorePurchases } from './Shop';
@@ -62,14 +62,17 @@ export function SettingsScreen() {
         <Row value={s.name || 'Not set'} onClick={() => askName('It goes on dares and nowhere else.')}>Your name</Row>
         <Row onClick={() => go('stats')}>Your record</Row>
         <Row onClick={startTutorial}>Play the tutorial again</Row>
-        <Row onClick={() => void restorePurchases()}>Restore purchases</Row>
+        <Row onClick={enterDare}>I have a dare</Row>
+        {sells && <Row onClick={() => void restorePurchases()}>Restore purchases</Row>}
       </section>
-      <section class="h-setlist">
-        <Row onClick={() => platform.openUrl(`${BRAND.shareUrl}support`)}>Get help</Row>
-        <Row onClick={() => platform.openUrl(`${BRAND.shareUrl}privacy`)}>Privacy policy</Row>
-        <Row onClick={() => platform.openUrl(`${BRAND.shareUrl}terms`)}>Terms</Row>
+      {(BRAND.shareUrl || privacyOptionsRequired()) && <section class="h-setlist">
+        {BRAND.shareUrl && <>
+          <Row onClick={() => platform.openUrl(`${BRAND.shareUrl}support`)}>Get help</Row>
+          <Row onClick={() => platform.openUrl(`${BRAND.shareUrl}privacy`)}>Privacy policy</Row>
+          <Row onClick={() => platform.openUrl(`${BRAND.shareUrl}terms`)}>Terms</Row>
+        </>}
         {privacyOptionsRequired() && <Row onClick={() => void showPrivacyOptions()}>Ad privacy choices</Row>}
-      </section>
+      </section>}
       <button type="button" class="h-textbtn h-wipe" onClick={tap(wipe)}>Delete all my data</button>
       <footer class="h-about"><Logo width={110} /><span>Version {version}</span></footer>
     </main>

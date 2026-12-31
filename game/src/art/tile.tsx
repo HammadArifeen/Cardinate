@@ -3,7 +3,7 @@ import type { Dir, Tile } from '../contract/types';
 import { CRUMB, INK, WORLDS, type GooSkin } from '../contract/theme';
 import { fuse, type Prim } from './sdf';
 import { cx, Goo, useUid } from './kit';
-import { CRUMB_SHAPE, DUCK_BEAK, DUCK_BEAK_COLOR, DUCK_BODY, DUCK_DETAIL, DUCK_SCALE, GLYPHS, GLYPH_SCALE, tabFor, ZING } from './glyphs';
+import { CRUMB_SHAPE, DUCK_BEAK, DUCK_BEAK_COLOR, DUCK_BODY, DUCK_DETAIL, DUCK_SCALE, GLYPHS, GLYPH_SCALE, TAB_EDGE, tabFor, ZING } from './glyphs';
 
 const C = [16.67, 50, 83.33];
 const cache = new Map<number, string>();
@@ -57,18 +57,17 @@ export function TileView({ tile, size = 72, world = 0, skin, selected, onPip, cl
   const w = WORLDS[world] ?? WORLDS[0];
   const c = { goo: skin?.goo ?? w.goo, dark: skin?.gooDark ?? w.gooDark, light: skin?.gooLight ?? w.gooLight };
   const d = gooPath(tile.pips.reduce<number>((m, p, i) => (p ? m | (1 << i) : m), 0));
-  // Same rules as the board: tabs in the room colour under the goo, porcelain where goo covers them; glyph moves to a badge when goo fills the middle.
+  // Same rules as the board: ink arrows above the goo, with a porcelain edge where goo lies under them; glyph moves to a badge when goo fills the middle.
   const special = tile.kind !== 'plain';
   const badge = special && (tile.pips[4] !== 0 || tile.pips.filter(Boolean).length > 4);
   const glyph = (s: number) => <path d={GLYPHS[tile.kind as keyof typeof GLYPHS]} fill={INK} transform={`translate(50 50) scale(${s}) translate(-50 -50)`} />;
-  const tab = (dir: Dir, fill: string) => <path key={dir} d={tabFor(tile.kind)} fill={fill} transform={`rotate(${dir * 90} 50 50)`} />;
+  const tab = (dir: Dir) => <path key={dir} d={tabFor(tile.kind)} fill={INK} stroke={tile.pips[[1, 5, 7, 3][dir]] ? w.tile : 'none'} stroke-width={TAB_EDGE} stroke-linejoin="round" paint-order="stroke" transform={`rotate(${dir * 90} 50 50)`} />;
   return (
     <svg class={cx('oz-art', 'oz-tile', cls)} width={size} height={size} viewBox="-3.500 0 107 107" role={onPip ? undefined : 'img'} aria-hidden={onPip ? undefined : 'true'}>
       {selected && <rect x="-7" y="-7" width="114" height="121" rx="20" fill={c.goo} />}
       <rect y="7" width="100" height="100" rx="14" fill={w.tileBand} />
       <rect width="100" height="100" rx="14" fill={w.tile} />
       {tile.pips.map((p, i) => !p && !(special && i === 4) && <circle key={i} cx={C[i % 3]} cy={C[(i / 3) | 0]} r="2.600" fill={w.tileBand} />)}
-      {special && tile.dirs.map((dir) => tab(dir, w.bg))}
       {special && !badge && glyph(GLYPH_SCALE)}
       {d && (
         <Goo d={d} c={c} id={id} rim={3.2} shift={4}>{skin && <SkinPattern skin={skin} />}</Goo>
@@ -89,7 +88,7 @@ export function TileView({ tile, size = 72, world = 0, skin, selected, onPip, cl
         );
         return <ellipse key={i} cx={x - 4} cy={y - 4.5} rx="3.800" ry="2.400" transform={`rotate(-38 ${x - 4} ${y - 4.5})`} fill="#FFFFFF" />;
       })}
-      {special && tile.dirs.filter((dir) => tile.pips[[1, 5, 7, 3][dir]]).map((dir) => tab(dir, w.tile))}
+      {special && tile.dirs.map(tab)}
       {badge && <><circle cx="50" cy="50" r="22" fill={c.dark} /><circle cx="50" cy="50" r="19.500" fill={c.goo} /><circle cx="50" cy="50" r="16" fill={w.tile} />{glyph(0.25)}</>}
       {tile.duck && <Duck x={83} y={17} s={DUCK_SCALE} />}
       {onPip && tile.pips.map((_, i) => (

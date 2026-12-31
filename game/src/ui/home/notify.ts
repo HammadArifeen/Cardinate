@@ -20,8 +20,8 @@ export async function syncReminders() {
     const risk = streak >= 2 && i === (played ? 1 : 0);
     list.push({
       id: 100 + i, at,
-      title: risk ? `Your ${streak} day streak ends at midnight` : `Daily Splat #${engine.dailyNumber(at)} is up`,
-      body: risk ? (freezes > 0 ? 'One splat keeps it alive. So would a freeze, but save that.' : 'One splat keeps it alive. It takes about three minutes.') : `A clean board is waiting. ${BRAND.tagline}`,
+      title: risk && !freezes ? `Your ${streak} day streak ends at midnight` : `Daily Splat #${engine.dailyNumber(at)} is waiting`,
+      body: !risk ? `A clean board, just for today. ${BRAND.tagline}` : freezes ? `Miss it and a freeze keeps your ${streak} days.` : 'One splat keeps it alive. It takes about three minutes.',
     });
   }
   if (list.length) await platform.notifications.schedule(list);

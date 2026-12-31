@@ -1,20 +1,22 @@
 /** Everything that slides up during a stage. */
+import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import type { BonusGoal, Tile } from '../../contract/types';
+import type { BonusGoal, RunState, Tile } from '../../contract/types';
 import { Icon, MutationIcon, Oozling, TileView } from '../../art';
 import type { IconName } from '../../contract/api';
-import { engine } from '../../engine';
+import { engine, oozeRule } from '../../engine';
 import { M, SLICK_POP, SLICK_TIER, TIERS } from '../../engine/balance';
 import { meta } from '../../meta';
 import { act, abandonRun, busy, parkRun, phase, run } from '../game';
 import { closeSheet, go, openSheet, skin, world } from '../store';
 import { Bar, Btn, Switch } from '../kit';
+import { bonusState, rewardWords } from './advice';
 import { MutationRow, RarityTag, RunMap, Tv, plural, stackTiles, worldName } from './bits';
 
 export const infoSheet = (tile: Tile) => openSheet({
   body: () => {
     const i = engine.tileInfo(tile), n = tile.pips.filter(Boolean).length;
-    return <div class="row g16"><Tv tile={tile} size={112} /><div class="grow"><h2>{i.name}</h2><p style={{ marginTop: 6 }}>{i.text || (n ? `${plural(n, 'pip')} of goo.` : 'No goo on it.')}</p></div></div>;
+    return <div class="row g16"><Tv tile={tile} size={112} /><div class="grow"><h2>{i.name}</h2><p style={{ marginTop: 6 }}>{i.text || (n ? `${plural(n, 'pip')} of goo.` : 'No goo on it.')}</p>{tile.kind !== 'plain' && run.value && <p class="rn-rule">{oozeRule(run.value)}</p>}</div></div>;
   },
 });
 
@@ -26,6 +28,7 @@ export const popSheet = () => openSheet({
       <h2>Hold a goo to pop it</h2>
       <p>Popping washes the goo away for a big score. Bigger goo, bigger bang.</p>
       <p>A pop of {tierAt(TIERS[SLICK_TIER].at)} or more also leaves the floor slippery: +{SLICK_POP} to every multiplier this stage, plus 1 for each Zing in it. Pop one early, then grow a monster.</p>
+      {!!run.value?.stage.slick && <p class="rn-floornow"><b class="d">Floor +{run.value.stage.slick}</b> right now</p>}
       <div class="rn-tiers">{TIERS.map((t, i) => <div key={t.name} style={{ '--i': i }}><i /><b class="num">x{t.mult}</b><span>{i ? `${tierAt(t.at)}+` : 'any'}</span></div>)}</div>
       <Btn wide onClick={closeSheet}>Got it</Btn>
     </div>
@@ -35,11 +38,12 @@ const tierAt = (at: number) => (run.value?.mutations.some((m) => m.id === 'bigba
 
 export const bonusSheet = (b: BonusGoal) => openSheet({
   body: () => {
-    const r = [b.reward.crumbs && plural(b.reward.crumbs, 'crumb'), b.reward.tosses && plural(b.reward.tosses, 'extra toss', 'extra tosses'), b.reward.plays && plural(b.reward.plays, 'extra play')].filter(Boolean).join(' and ');
+    const r = rewardWords(b.reward), plays = run.value!.stage.plays, { state } = bonusState(b, plays);
+    const countdown = b.kind === 'playsleft' && !b.done;
     return (
       <div class="col g12">
-        <div class="row g12"><Icon name="gift" size={52} /><div class="grow"><h2>{b.text}</h2><p style={{ marginTop: 5 }}>{b.done ? `Done. You get ${r}.` : `Bonus goal. Pays ${r}. Skipping it costs nothing.`}</p></div></div>
-        {b.need > 1 && <Gauge have={Math.min(b.have, b.need)} need={b.need} />}
+        <div class="row g12"><Icon name="gift" size={52} /><div class="grow"><h2>{b.text}</h2><p style={{ marginTop: 5 }}>{b.done ? `Done. You get ${r}.` : state === 'missed' ? 'Missed this time. It costs you nothing.' : `Bonus goal. Pays ${r}. Skipping it costs nothing.`}</p></div></div>
+        {countdown ? state === 'on' && <p>You have {plural(plays, 'play')} now.</p> : b.need > 1 && <Gauge have={Math.min(b.have, b.need)} need={b.need} />}
       </div>
     );
   },
@@ -79,19 +83,30 @@ export const deckSheet = () => openSheet({
   },
 });
 
+/** Out of plays, giving up only fails the stage: the panel that follows is the second tap and may offer another go. */
+const softEnd = (s: RunState) => s.mode === 'run' && !s.x.revived && (s.stage.plays <= 0 || s.stage.board.every(Boolean));
+/** Ending a run always takes two taps. */
+export function giveUpSheet() {
+  if (softEnd(run.value!)) { if (!busy.value) void act({ t: 'giveUp' }); return; }
+  openSheet({ body: () => <GiveUp back={closeSheet} /> });
+}
+function GiveUp({ back }: { back: () => void }) {
+  const s = run.value!, solo = s.mode !== 'run', daily = s.mode === 'daily';
+  return (
+    <div class="col g12">
+      <h2>{daily ? 'End today’s try?' : solo ? 'Stop here?' : 'Give up this run?'}</h2>
+      <p>{solo ? 'Your score so far is the one that counts.' : 'It ends here. You keep the globs and XP you earned.'}</p>
+      <Btn wide onClick={() => { closeSheet(); if (!busy.value) void act({ t: 'giveUp' }); }}>{solo ? 'End it' : 'Give up'}</Btn>
+      <Btn wide kind="tile" class="rn-soft" onClick={back}>Keep playing</Btn>
+    </div>
+  );
+}
 export const pauseSheet = () => openSheet({ body: () => <Pause /> });
 function Pause() {
   const [ask, setAsk] = useState(false);
   const s = run.value!, set = meta.profile.value.settings, daily = s.mode === 'daily', inStage = phase.value.t === 'stage';
   const Row = ({ icon, name, on, change }: { icon: IconName; name: string; on: boolean; change: (v: boolean) => void }) => <div class="row g12 rn-setrow"><Icon name={icon} size={26} /><b class="grow">{name}</b><Switch on={on} label={name} onChange={change} /></div>;
-  if (ask) return (
-    <div class="col g12">
-      <h2>{daily ? 'End today’s try?' : 'Give up this run?'}</h2>
-      <p>{daily ? 'Your score so far is the one that counts.' : 'It ends here. You keep the globs and XP you earned.'}</p>
-      <Btn wide onClick={() => { closeSheet(); if (!busy.value) void act({ t: 'giveUp' }); }}>{daily ? 'End it' : 'Give up'}</Btn>
-      <Btn wide kind="tile" class="rn-soft" onClick={() => setAsk(false)}>Keep playing</Btn>
-    </div>
-  );
+  if (ask) return <GiveUp back={() => setAsk(false)} />;
   return (
     <div class="col g12 rn-pause-sheet">
       <div class="row between"><h2>{s.mode === 'run' && inStage ? `Stage ${s.stage.index + 1}, ${worldName(s.stage.world)}` : 'Paused'}</h2></div>
@@ -106,7 +121,7 @@ function Pause() {
       <div class={`rn-trio ${inStage ? '' : 'two'}`}>
         <button type="button" onClick={howTo}><Icon name="info" size={26} />How to play</button>
         <button type="button" onClick={() => { closeSheet(); parkRun(); }}><Icon name="home" size={26} />Save and leave</button>
-        {inStage && <button type="button" onClick={() => setAsk(true)}><Icon name="close" size={26} />{daily ? 'End try' : 'Give up'}</button>}
+        {inStage && <button type="button" onClick={() => { if (softEnd(s)) { closeSheet(); giveUpSheet(); } else setAsk(true); }}><Icon name="close" size={26} />{daily ? 'End try' : 'Give up'}</button>}
       </div>
     </div>
   );
@@ -114,18 +129,27 @@ function Pause() {
 export const leaveForGood = () => { abandonRun(); go('home'); };
 
 const demo = (pips: number[]): Tile => ({ uid: -1, pips: pips as Tile['pips'], lit: [], kind: 'plain', dirs: [] });
-const HOW: [Tile, string][] = [
-  [demo([0, 0, 0, 1, 1, 1, 0, 0, 0]), 'Drag a tile to the board. Goo that touches side by side joins up, and the whole goo scores.'],
-  [demo([0, 1, 0, 0, 1, 1, 0, 0, 0]), 'Tap a tile in your hand to turn it. Turning is free.'],
-  [demo([1, 1, 1, 1, 1, 1, 1, 1, 0]), 'Hold a goo to pop it. The bigger it is, the more each pip is worth.'],
-  [demo([0, 0, 0, 0, 2, 0, 0, 0, 0]), 'A Zing adds +1 to the multiplier of its goo.'],
-  [demo([0, 0, 0, 0, 3, 0, 0, 0, 0]), 'A Fizz lights the first time it scores and blows up the second time.'],
+const pic = (tile: Tile) => <TileView tile={tile} size={56} world={world.value} skin={skin.value} />;
+const sign = (name: IconName) => <span class="rn-how-ic"><Icon name={name} size={32} /></span>;
+const HOW: [() => ComponentChildren, string][] = [
+  [() => <span class="rn-how-tube"><i /></span>, 'Fill the tube to the number on its right and the room is yours.'],
+  [() => pic(demo([0, 0, 0, 1, 1, 1, 0, 0, 0])), 'Drag a tile to the board. Goo that touches side by side joins up, and the whole goo scores.'],
+  [() => pic(demo([0, 1, 0, 0, 1, 1, 0, 0, 0])), 'Tap a tile in your hand to turn it. That is free. Hold it to read what it does.'],
+  [() => pic(demo([1, 1, 1, 1, 1, 1, 1, 1, 0])), 'Hold a goo to pop it. The bigger it is, the more each pip is worth.'],
+  [() => <span class="rn-how-floor">+2</span>, 'Pop a goo of 10 or more early and the floor turns slippery: it adds to every multiplier until the stage ends.'],
+  [() => <span class="rn-how-ic num">12</span>, 'Tiles use up plays, pops use up pops. When neither can help you, the stage is over.'],
+  [() => pic(demo([0, 0, 0, 0, 2, 0, 0, 0, 0])), 'A Zing adds +1 to the multiplier of its goo.'],
+  [() => pic(demo([0, 0, 0, 0, 3, 0, 0, 0, 0])), 'A Fizz lights the first time it scores and blows up the second time.'],
+  [() => <Oozling id={run.value?.ability.companion ?? 'blip'} size={56} mood="ready" />, 'Scoring charges your Oozling. When it hops, tap it.'],
+  [() => sign('toss'), 'Bad hand? The bin swaps all of it.'],
+  [() => sign('gift'), 'Bonus goals pay a little extra. Skipping them costs nothing.'],
+  [() => sign('brush'), 'Cleaners show their next move in yellow stripes. Work around it.'],
 ];
 export const howTo = () => openSheet({
   body: () => (
-    <div class="col g16">
+    <div class="col g16 rn-how">
       <h2>How to make a mess</h2>
-      {HOW.map(([t, text], i) => <div class="row g12" key={i}><TileView tile={t} size={62} world={world.value} skin={skin.value} /><p class="grow">{text}</p></div>)}
+      {HOW.map(([art, text], i) => <div class="row g12" key={i}>{art()}<p class="grow">{text}</p></div>)}
       <Btn wide onClick={closeSheet}>Got it</Btn>
     </div>
   ),

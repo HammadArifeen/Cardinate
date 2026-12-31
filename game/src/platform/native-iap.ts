@@ -3,8 +3,7 @@ import { signal } from '@preact/signals';
 import type { CustomerInfo, PurchasesStoreProduct } from '@revenuecat/purchases-capacitor';
 import type { PlatformApi, ProductId } from '../contract/api';
 import { track } from './analytics';
-import { PRODUCTS, PRODUCT_IDS, REVENUECAT_KEYS, type Store } from './config';
-import { Hub } from './guard';
+import { PRODUCTS, PRODUCT_IDS, restorable, REVENUECAT_KEYS, type Store } from './config';
 
 type Sdk = typeof import('@revenuecat/purchases-capacitor');
 
@@ -16,44 +15,63 @@ const products = signal<Partial<Record<ProductId, PurchasesStoreProduct>>>({});
 const byStoreId = (sid: string) => PRODUCT_IDS.find((id) => sid === PRODUCTS[id].storeId || sid.startsWith(`${PRODUCTS[id].storeId}:`));
 
 /* Paid for but not handed over yet: the app died mid-purchase, or a parent approved it later.
-   Every store transaction is remembered once delivered, so nothing is granted twice. */
+   A transaction is written to the ledger only after the game has saved what it bought, so a crash in between
+   hands the goods over again at the next start instead of losing them. `seen` stops doubles within a session. */
 const LEDGER = 'platform.delivered';
-const late = new Hub<[ProductId]>();
-let listening = false;
+type LateBuyer = (id: ProductId) => unknown;
+const late: LateBuyer[] = [];
+const seen = new Set<string>();
 let latest: CustomerInfo | null = null;
-export function onLatePurchase(cb: (id: ProductId) => void) {
-  late.add(cb);
-  listening = true;
+/** The callback grants the item; when it returns a promise, delivery counts once that has settled. */
+export function onLatePurchase(cb: LateBuyer) {
+  late.push(cb);
   if (latest && !busy) void settle(latest, null);
 }
 let chain: Promise<unknown> = Promise.resolve();
+const inLine = (job: () => Promise<void>): Promise<void> => { const p = chain.then(job); chain = p.catch(() => {}); return p; };
 
-async function delivered(): Promise<Set<string>> {
+async function ledger(): Promise<Set<string>> {
   try { return new Set(JSON.parse((await storage.get(LEDGER)) ?? '[]') as string[]); } catch { return new Set(); }
 }
-/** Records transactions as delivered. `mine` is what the caller grants itself; anything else new goes to the listeners. */
+async function record(ids: string[]) {
+  const have = await ledger(), before = have.size;
+  ids.forEach((t) => have.add(t));
+  if (have.size !== before) await storage.set(LEDGER, JSON.stringify([...have]));
+}
+/** Bought through buy(), waiting for the game to save. */
+let unsaved: string[] = [];
+let timer: ReturnType<typeof setTimeout> | undefined;
+const SAVED_BY_NOW = 2500;
+/** Call once the bought item is on disk. Without the call the game gets a moment for its own save. */
+export function purchaseSaved(): Promise<void> {
+  clearTimeout(timer);
+  const ids = unsaved;
+  unsaved = [];
+  return ids.length ? inLine(() => record(ids)) : Promise.resolve();
+}
+/** Sorts out new transactions. `mine` is what the caller grants itself; anything else new goes to the listeners. */
 function settle(info: CustomerInfo, mine: ProductId | 'all' | null): Promise<void> {
-  const job = async () => {
-    const seen = await delivered();
-    const out: ProductId[] = [];
+  return inLine(async () => {
+    (await ledger()).forEach((t) => seen.add(t));
+    const done: string[] = [], out: ProductId[] = [];
     let skip = mine;
-    const before = seen.size;
-    for (const t of info.nonSubscriptionTransactions) {
-      if (seen.has(t.transactionIdentifier)) continue;
-      const id = byStoreId(t.productIdentifier);
+    for (const { transactionIdentifier: tx, productIdentifier } of info.nonSubscriptionTransactions) {
+      if (seen.has(tx)) continue;
+      const id = byStoreId(productIdentifier);
       if (id && skip !== 'all') {
-        if (id === skip) skip = null;
-        else if (listening) out.push(id);
-        else continue; // nobody to hand it to yet
+        if (id === skip) { skip = null; seen.add(tx); unsaved.push(tx); continue; }
+        if (!late.length) continue; // nobody to hand it to yet
+        out.push(id);
       }
-      seen.add(t.transactionIdentifier);
+      seen.add(tx); done.push(tx);
     }
-    if (seen.size !== before) await storage.set(LEDGER, JSON.stringify([...seen]));
-    for (const id of out) { track('iap', { id, result: 'late' }); late.emit(id); }
-  };
-  const p = chain.then(job);
-  chain = p.catch(() => {});
-  return p;
+    for (const id of out) {
+      track('iap', { id, result: 'late' });
+      for (const cb of late) try { await cb(id); } catch (err) { console.error(err); }
+    }
+    await record(done);
+    if (unsaved.length) { clearTimeout(timer); timer = setTimeout(() => void purchaseSaved(), SAVED_BY_NOW); }
+  });
 }
 
 /** Safe to call again: retries after an offline launch. */
@@ -113,8 +131,8 @@ export async function restore(): Promise<ProductId[]> {
   try {
     const { customerInfo } = await Purchases.restorePurchases();
     await settle(customerInfo, 'all');
-    const owned = customerInfo.allPurchasedProductIdentifiers.map(byStoreId);
-    return PRODUCT_IDS.filter((id) => PRODUCTS[id].permanent && owned.includes(id));
+    const paid = [...customerInfo.allPurchasedProductIdentifiers, ...customerInfo.nonSubscriptionTransactions.map((t) => t.productIdentifier)];
+    return restorable(paid.map(byStoreId));
   } catch {
     return [];
   } finally {

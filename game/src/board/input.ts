@@ -1,6 +1,7 @@
 /** One-finger input: drag, tap-to-turn, hold-to-pop, poke, inspect and ability targeting. */
 import type { Cell, Dir, PipPos, PlacePreview, PopPreview, TargetMode } from '../contract/types';
 import type { Board } from './board';
+import type { Cover, Subject } from './bubble';
 import { cellX, cellY } from './layout';
 import type { Actor, Node } from './sim';
 import { chase, clamp, lerp } from './util';
@@ -9,7 +10,8 @@ const TAP = 0.28, HOLD_INSPECT = 0.42, CHARGE_FROM = 0.12, CHARGE = 0.45, SLOP =
 type Mode = 'idle' | 'hand' | 'drag' | 'board' | 'target' | 'spent';
 export interface Drag { actor: Actor; ox: number; oy: number; t: number; vx: number; seen: Map<number, PlacePreview>; stage: 'live' | 'sent' | 'back'; wait: number }
 export interface Charge { x: number; y: number; t: number; group: Node[]; preview: PopPreview; at: PipPos }
-interface Bubble { x: number; y: number; k: number; on: boolean; ttl: number; big: string; small: string }
+/** `side` is chosen once per subject, so the bubble does not hop about while its number grows */
+interface Bubble extends Subject { k: number; on: boolean; ttl: number; big: string; small: string; side: number }
 
 export class Input {
   drag: Drag | null = null;
@@ -17,7 +19,7 @@ export class Input {
   snap = 0;
   pressed: Actor | null = null;
   charge: Charge | null = null;
-  bubble: Bubble = { x: 0, y: 0, k: 0, on: false, ttl: 0, big: '', small: '' };
+  bubble: Bubble = { x: 0, y: 0, r: 0, avoid: [], k: 0, on: false, ttl: 0, big: '', small: '', side: -1 };
   aim: PipPos | null = null;
   first: Cell | null = null;
   focus: { x: number; y: number } | null = null;
@@ -32,14 +34,18 @@ export class Input {
     const h = b.host;
     h.addEventListener('pointerdown', this.down); h.addEventListener('pointermove', this.move);
     h.addEventListener('pointerup', this.up); h.addEventListener('pointercancel', this.lost);
-    h.addEventListener('contextmenu', this.menu);
+    h.addEventListener('lostpointercapture', this.lost); h.addEventListener('contextmenu', this.menu);
+    window.addEventListener('blur', this.away);
   }
   destroy() {
     const h = this.b.host;
     h.removeEventListener('pointerdown', this.down); h.removeEventListener('pointermove', this.move);
     h.removeEventListener('pointerup', this.up); h.removeEventListener('pointercancel', this.lost);
-    h.removeEventListener('contextmenu', this.menu);
+    h.removeEventListener('lostpointercapture', this.lost); h.removeEventListener('contextmenu', this.menu);
+    window.removeEventListener('blur', this.away);
   }
+  /** the finger-up may never arrive once the page is out of sight */
+  away = () => { if (this.pid !== null) this.cancel(); };
   get active() { return this.mode !== 'idle' || !!this.drag || this.bubble.k > 0 || this.bubble.on || this.relax > 0 || this.turnWait > 0; }
   private menu = (e: Event) => e.preventDefault();
   private locate(e: PointerEvent) { const r = this.b.host.getBoundingClientRect(); this.x = e.clientX - r.left; this.y = e.clientY - r.top; }
@@ -47,6 +53,7 @@ export class Input {
   /* ------------------------------------------------------------ pointer */
   private down = (e: PointerEvent) => {
     const b = this.b;
+    if (this.pid !== null && e.isPrimary) this.cancel(); // a new first finger: the old one left without saying so
     if (this.pid !== null || !b.enabled || (e.pointerType === 'mouse' && e.button !== 0)) return;
     this.locate(e);
     this.x0 = this.x; this.y0 = this.y; this.t = 0;
@@ -138,10 +145,19 @@ export class Input {
       }
       this.bubble.big = `+${p.points}`; this.bubble.small = p.mult !== 1 && p.points === p.size * p.mult ? `${p.size} \u00d7 ${p.mult}` : '';
       this.bubble.on = p.size > 0; this.bubble.ttl = 1e9;
+      this.about(cellX(b.l, cell % 5), cellY(b.l, (cell / 5) | 0), b.l.cell * 0.5, this.crowd(cell, p));
       b.cue({ c: 'hoverCell', links: p.links.length });
     } else this.bubble.on = false;
     b.regroup();
   }
+  /** what the bubble should not cover while a tile hovers: above all the tiles it is about to join */
+  private crowd(cell: number, p: PlacePreview): Cover[] {
+    const b = this.b, c = b.l.cell, joined = new Set(p.links.map((k) => ((k.b.gy / 3) | 0) * 5 + ((k.b.gx / 3) | 0)));
+    const out: Cover[] = [{ x: this.x - c * 0.5, y: this.y - c * 0.3, w: c, h: c * 1.4, cost: 1.5 }];
+    b.grid.forEach((a, i) => { if (a && i !== cell) { const [x, y] = b.home(i); out.push({ x: x - c / 2, y: y - c / 2, w: c, h: c, cost: joined.has(i) ? 6 : 1.2 }); } });
+    return out;
+  }
+  private about(x: number, y: number, r: number, avoid: Cover[]) { Object.assign(this.bubble, { x, y, r, avoid, side: -1 }); }
   private pickCell(x: number, y: number): number {
     const l = this.b.l, cur = this.hover?.cell ?? -1;
     if (x < l.bx - l.cell * 0.45 || x > l.bx + l.side + l.cell * 0.45 || y < l.by - l.cell * 0.6 || y > l.by + l.side + l.cell * 0.42) return -1;
@@ -156,9 +172,18 @@ export class Input {
     const b = this.b, d = this.drag;
     if (!d || d.stage !== 'live') return;
     const h = this.hover, i = b.hand.indexOf(d.actor);
-    if (!h || i < 0) { this.sendBack(); return; }
+    if (!h || i < 0) { const why = this.refusal(d.actor); this.sendBack(); if (why) this.say(d.actor.x, d.actor.y, b.l.cell * 0.3, why, '', 1.5); return; }
     d.stage = 'sent'; d.wait = 0.7; this.bubble.on = false;
     b.opts.onPlace(i, { cx: h.cell % 5, cy: (h.cell / 5) | 0 });
+  }
+  /** why a tile cannot stay where it was let go; null when it was simply carried off the board */
+  private refusal(a: Actor): string | null {
+    const b = this.b, l = b.l, s = b.latest?.stage;
+    if (!s || a.x < l.bx || a.x > l.bx + l.side || a.y < l.by || a.y > l.by + l.side) return null;
+    if (b.player.running) return 'Wait for the goo to settle';
+    if (s.plays <= 0) return 'No plays left';
+    if (b.grid.every((t) => t)) return s.pops > 0 || s.freePop ? 'Board full, pop some goo' : 'Board full';
+    return b.grid[clamp(Math.floor((a.y - l.by) / l.cell), 0, 4) * 5 + clamp(Math.floor((a.x - l.bx) / l.cell), 0, 4)] ? 'That spot is taken' : 'Not there';
   }
   private sendBack() {
     const d = this.drag!;
@@ -196,7 +221,11 @@ export class Input {
     return best;
   }
   private posOf(n: Node): PipPos { const a = n.act; return { gx: (a.cell % 5) * 3 + n.lx + 1, gy: ((a.cell / 5) | 0) * 3 + n.ly + 1 }; }
-  private say(x: number, y: number, big: string, small: string, ttl: number) { Object.assign(this.bubble, { x, y, big, small, ttl, on: true }); }
+  private say(x: number, y: number, r: number, big: string, small: string, ttl: number) {
+    const b = this.bubble;
+    if (b.x !== x || b.y !== y || b.r !== r || !b.on) this.about(x, y, r, []);
+    Object.assign(b, { big, small, ttl, on: true });
+  }
   private startCharge() {
     const b = this.b, n = this.nearGoo();
     if (!n?.group || b.player.running) { this.mode = 'spent'; return; }
@@ -205,11 +234,12 @@ export class Input {
     if (!p.ok) {
       this.mode = 'spent';
       n.group.nodes.forEach((m, i) => { m.vx += (i % 2 ? 1 : -1) * 90; });
-      this.say(n.x, n.y - b.l.cell * 0.55, 'No pops left', '', 1.3); b.cue({ c: 'popCancel' });
+      this.say(n.x, n.y, b.l.cell * 0.45, 'No pops left', '', 1.5); b.cue({ c: 'popCancel' });
       return;
     }
     this.charge = { x: this.x0, y: this.y0, t: 0, group: n.group.nodes, preview: p, at };
     this.swollen = n.group.nodes;
+    b.prepareShot(p);
   }
   private stopCharge(tell: boolean) {
     if (!this.charge) return;
@@ -238,7 +268,7 @@ export class Input {
       if (p) {
         const next = p.nextTierAt ? `next at ${p.nextTierAt}` : 'the biggest';
         let top = n; for (const m of g.nodes) if (Math.abs(m.x - n.x) < l.cell && m.y < top.y) top = m;
-        this.say(n.x, Math.min(top.y, this.y0) - l.pitch * 0.9, `${p.group.size} goo`, `${p.tierName} \u00d7${p.tierMult}, ${next}`, 1.9);
+        this.say(n.x, Math.min(top.y, this.y0), l.pitch * 0.4, `${p.group.size} goo`, `${p.tierName} \u00d7${p.tierMult}, ${next}`, 1.9);
       }
     }
     if (tile && tile.tile.kind !== 'plain') b.opts.onInspect(tile.tile);
@@ -322,7 +352,7 @@ export class Input {
       if (!full || was < 1) b.cue({ c: 'popCharge', t: c.t });
       if (this.t > 0.2) {
         const p = c.preview;
-        this.say(c.x, c.y - Math.max(40, l.cell * 0.62) - 16, full ? `${p.tierName}!` : p.tierName, `+${Math.round(p.points * (0.2 + 0.8 * c.t))}${p.slick ? `, floor +${p.slick}` : ''}`, 1e9);
+        this.say(c.x, c.y, Math.max(40, l.cell * 0.62) + 8, full ? `${p.tierName}!` : p.tierName, `+${Math.round(p.points * (0.2 + 0.8 * c.t))}${p.slick ? `, floor +${p.slick}` : ''}`, 1e9);
       }
     }
     if (this.relax > 0) { if (b.player.running) this.relax = 0; else if ((this.relax -= dt) <= 0) { for (const n of this.swollen) { n.swell = 0; n.heatT = 0; } this.swollen = []; } }
@@ -356,6 +386,5 @@ export class Input {
     a.s += ((h ? 1.03 : Math.max(1.08, 1.08 * Math.min(1, l.handScale))) - a.s) * chase(20, dt);
     a.rot += ((h ? 0 : clamp(d.vx * 0.00035, -0.16, 0.16)) - a.rot) * chase(16, dt);
     a.over = this.snap < 0.45;
-    if (h) { this.bubble.x = cellX(l, h.cell % 5); this.bubble.y = cellY(l, (h.cell / 5) | 0) - l.cell * 0.56; }
   }
 }

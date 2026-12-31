@@ -1,7 +1,9 @@
 /**
  * The toys in the tank. Every Oozling is a floating soft ball: springs for squash, circles for bumping,
- * and one transform per frame written straight to the DOM. The loop stops when the page is hidden,
- * when a sheet covers the tank, and (with reduced motion) whenever nobody is touching anything.
+ * and one transform per frame written straight to the DOM. Breathing is part of that transform and a blink is
+ * two repaints, so an idle toy never redraws its drawing. Calm water runs at 30 fps and falls asleep after a
+ * while; any touch wakes it. The loop also stops when the page is hidden, when a sheet covers the tank, and
+ * (with reduced motion) whenever nobody is touching anything.
  */
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { CompanionId } from '../../contract/types';
@@ -19,6 +21,8 @@ interface Body {
 }
 type Mood = 'idle' | 'happy' | 'sleepy' | 'ready' | 'sad';
 const K = 355, C = 13; // 3 Hz, damping .35
+/** seconds without a touch */
+const NOD_OFF = 14, SLEEP = 20;
 const QUIPS = ['Again.', 'Careful, I stain.', 'That tickles.', 'I felt that.', 'Boop yourself.', 'Do the other side.', 'Rude. Again.', 'I am mostly water.', 'Weee.', 'Mind the eyes.'];
 
 export function Toys({ ids, lead, drips, class: c = '' }: { ids: CompanionId[]; lead: CompanionId; /** let globs fall */ drips: boolean; class?: string }) {
@@ -54,7 +58,8 @@ export function Toys({ ids, lead, drips, class: c = '' }: { ids: CompanionId[]; 
     const nodes = new Map(list.map((b) => [b.id, el.querySelector<HTMLElement>(`[data-toy="${b.id}"]`)!]));
     const finger = { on: false, x: 0, y: 0, until: 0 };
     let grab: { b: Body; id: number; dx: number; dy: number; t0: number; moved: number; path: { x: number; y: number; t: number }[] } | null = null;
-    let raf = 0, last = 0, time = 0, calm = 0, nextDrip = 2.5, quipT = 0, sleeper: CompanionId | null = null;
+    const tank = el.parentElement!, blinks = list.map((_, i) => 1.6 + i * 1.3);
+    let raf = 0, nap: ReturnType<typeof setTimeout> | undefined, last = 0, time = 0, calm = 0, nextDrip = 2.5, quipT = 0, sleeper: CompanionId | null = null;
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const later = (fn: () => void, ms: number) => { const t = setTimeout(() => { timers.delete(t); fn(); }, ms); timers.add(t); };
     const feel = (id: CompanionId, m: Mood | null, ms = 0) => { setMoods((p) => ({ ...p, [id]: m ?? undefined })); if (ms) later(() => setMoods((p) => (p[id] === m ? { ...p, [id]: undefined } : p)), ms); };
@@ -95,12 +100,18 @@ export function Toys({ ids, lead, drips, class: c = '' }: { ids: CompanionId[]; 
         if (v < -90) { hit(a, -v); hit(b, -v); if (v < -420) { audio.cue({ c: 'poke', size: 6 }); platform.haptic('tick'); } }
       }
       if (dripOn.current && time > nextDrip) { nextDrip = time + 3 + ((time * 7.3) % 3.4); drip(list[Math.floor(time * 3.1) % list.length]); }
-      if (calm > 14 && !sleeper) { sleeper = list[Math.floor(time) % list.length].id; feel(sleeper, 'sleepy'); }
+      blinks.forEach((at, i) => {
+        if (still || time < at) return;
+        const n = nodes.get(list[i].id);
+        blinks[i] = time + 3 + ((time * 5.7 + i) % 3.5);
+        n?.classList.add('blink'); later(() => n?.classList.remove('blink'), 120);
+      });
+      if (calm > NOD_OFF && !sleeper) { sleeper = list[Math.floor(time) % list.length].id; feel(sleeper, 'sleepy'); }
     };
     const paint = () => {
       for (const b of list) {
         const n = nodes.get(b.id); if (!n) continue;
-        const sp = Math.min(.12, Math.hypot(b.vx, b.vy) / 6000), q = b.s - sp;
+        const sp = Math.min(.12, Math.hypot(b.vx, b.vy) / 6000), q = b.s - sp + (still ? 0 : Math.sin(time * 2.3 + b.ph) * .016);
         n.style.transform = `translate3d(${b.x.toFixed(1)}px,${b.y.toFixed(1)}px,0) rotate(${b.a.toFixed(2)}deg) scale(${(1 + q * .8).toFixed(4)},${(1 - q).toFixed(4)})`;
       }
       const q = quipEl.current; if (q) { const b = list.find((o) => o.id === q.dataset.of); if (b) { const half = q.offsetWidth / 2 + 4; q.style.transform = `translate3d(${Math.max(half, Math.min(w - half, b.x)).toFixed(1)}px,${Math.max(44, b.y - b.r * 1.02).toFixed(1)}px,0)`; } }
@@ -111,9 +122,20 @@ export function Toys({ ids, lead, drips, class: c = '' }: { ids: CompanionId[]; 
       const n = Math.max(1, Math.ceil(dt / (1 / 90)));
       for (let i = 0; i < n; i++) step(dt / n);
       paint();
-      if (!document.hidden && !sheet.peek() && (!still || grab || time < finger.until)) raf = requestAnimationFrame(frame);
+      if (document.hidden || sheet.peek() || (still && !grab && time >= finger.until)) return;
+      const quiet = !finger.on && time > 2.5 && time >= finger.until && list.every((b) => Math.hypot(b.vx, b.vy) < 90 && Math.abs(b.s) < .04);
+      if (!quiet) raf = requestAnimationFrame(frame);
+      else if (calm > SLEEP) tank.classList.add('still');
+      else nap = setTimeout(() => { nap = undefined; raf = requestAnimationFrame(frame); }, 20);
     };
-    const run = () => { if (!raf && !document.hidden && !sheet.peek()) { last = 0; raf = requestAnimationFrame(frame); } };
+    const run = () => {
+      if (raf || document.hidden || sheet.peek()) return;
+      tank.classList.remove('still');
+      if (nap) { clearTimeout(nap); nap = undefined; } else last = 0;
+      raf = requestAnimationFrame(frame);
+    };
+    /** Any touch on Home, not only on a toy. */
+    const stir = () => { calm = 0; if (sleeper) { feel(sleeper, null); sleeper = null; } run(); };
     wake.current = run;
 
     /** A glob lets go of the body and drops into the pool below. Cosmetic: the pool counts by the clock. */
@@ -137,8 +159,7 @@ export function Toys({ ids, lead, drips, class: c = '' }: { ids: CompanionId[]; 
     };
     const down = (e: PointerEvent) => {
       if (grab) return;
-      at(e); finger.on = true; calm = 0;
-      if (sleeper) { feel(sleeper, null); sleeper = null; }
+      at(e); finger.on = true;
       const b = [...list].sort((p, q) => Math.hypot(p.x - finger.x, p.y - finger.y) / p.r - Math.hypot(q.x - finger.x, q.y - finger.y) / q.r)[0];
       if (b && Math.hypot(b.x - finger.x, b.y - finger.y) < Math.max(26, b.r * 1.12)) {
         grab = { b, id: e.pointerId, dx: b.x - finger.x, dy: b.y - finger.y, t0: e.timeStamp, moved: 0, path: [] };
@@ -174,11 +195,12 @@ export function Toys({ ids, lead, drips, class: c = '' }: { ids: CompanionId[]; 
       run();
     };
     const vis = () => run();
+    window.addEventListener('pointerdown', stir, true);
     el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     document.addEventListener('visibilitychange', vis);
     paint(); run();
     return () => {
-      cancelAnimationFrame(raf); timers.forEach(clearTimeout); wake.current = () => {};
+      cancelAnimationFrame(raf); clearTimeout(nap); window.removeEventListener('pointerdown', stir, true); timers.forEach(clearTimeout); wake.current = () => {};
       el.removeEventListener('pointerdown', down); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
       document.removeEventListener('visibilitychange', vis);
     };
@@ -189,7 +211,7 @@ export function Toys({ ids, lead, drips, class: c = '' }: { ids: CompanionId[]; 
 
   return (
     <div class={`h-toys ${c}`} ref={box}>
-      {w > 0 && ids.map((id) => { const d = dia(id); return <div key={id} data-toy={id} class="h-toy" role="button" aria-label={`Poke ${companion(id).name}`}><span style={{ width: `${d}px`, height: `${d}px`, margin: `${-d / 2}px` }}><Oozling id={id} size={d} mood={moods[id] ?? 'idle'} /></span></div>; })}
+      {w > 0 && ids.map((id) => { const d = dia(id); return <div key={id} data-toy={id} class={`h-toy ${moods[id] && moods[id] !== 'sleepy' ? 'live' : ''}`} role="button" aria-label={`Poke ${companion(id).name}`}><span style={{ width: `${d}px`, height: `${d}px`, margin: `${-d / 2}px` }}><Oozling id={id} size={d} mood={moods[id] ?? 'idle'} /></span></div>; })}
       {quip && <div class="h-quip" ref={quipEl} data-of={quip.id} key={quip.id + quip.text}><span>{quip.text}</span></div>}
     </div>
   );

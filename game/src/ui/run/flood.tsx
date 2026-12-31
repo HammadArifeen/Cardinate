@@ -5,7 +5,9 @@ import type { GameEvent } from '../../contract/types';
 import { Cleaner, Icon } from '../../art';
 import { engine } from '../../engine';
 import { busy, hud, hurry, phase, run } from '../game';
+import { fmt, tap } from '../store';
 import { plural, reduced } from './bits';
+import { shareResult, takeBrag, type Shot } from './shareCard';
 import { useGameEvent } from './events';
 
 type Cleared = Extract<GameEvent, { e: 'cleared' }>;
@@ -17,15 +19,18 @@ export function Flood() {
   const [ev, setEv] = useState<Cleared | null>(null);
   const [boss, setBoss] = useState<ReturnType<typeof bossOf>>(null);
   const [over, setOver] = useState(false); // had its moment
-  const timer = useRef(0);
-  useEffect(() => () => { flooding.value = false; clearTimeout(timer.current); }, []);
+  const [brag, setBrag] = useState<Shot | null>(null), [sharing, setSharing] = useState(false);
+  const timer = useRef(0), show = useRef(0);
+  useEffect(() => () => { flooding.value = false; clearTimeout(timer.current); clearTimeout(show.current); }, []);
   useGameEvent((e) => {
     if (e.e !== 'cleared') return;
-    setBoss(bossOf()); setEv(e); setOver(false);
+    // A Daily goes straight to its result, which has the share button.
+    const b = run.peek()?.mode === 'run' ? takeBrag() : null;
+    setBoss(bossOf()); setEv(e); setOver(false); setBrag(b);
     timer.current = window.setTimeout(() => { flooding.value = true; }, 420);
-    window.setTimeout(() => setOver(true), reduced() ? 1500 : 2500);
+    show.current = window.setTimeout(() => setOver(true), (reduced() ? 1500 : 2500) + (b ? 1800 : 0));
   });
-  const ready = over && !busy.value;
+  const ready = over && !busy.value && !sharing;
   useEffect(() => {
     if (!ready || !ev) return;
     clearTimeout(timer.current);
@@ -34,6 +39,11 @@ export function Flood() {
     return () => clearTimeout(id);
   }, [ready]);
   if (!ev || (phase.value.t === 'over' && ready)) return null;
+  const send = async () => {
+    if (!brag?.pop || sharing) return;
+    clearTimeout(show.current); setSharing(true);
+    try { await shareResult({ kind: 'run', score: brag.points, world: brag.world, board: brag.canvas, line: `One pop. ${brag.pop.size} pips.` }); } finally { setSharing(false); setOver(true); }
+  };
   const n = ev.unusedPlays, daily = run.value?.stage.mode === 'daily';
   return (
     <div class={`rn-flood ${ready ? 'drain' : ''} ${ev.flooded ? 'full' : ''}`} onClick={() => { hurry(); setOver(true); }} role="status">
@@ -49,9 +59,15 @@ export function Flood() {
             <span class="num"><Icon name="crumb" size={34} />+{ev.crumbs}</span>
           </div>
         )}
+        {brag && <button type="button" class="rn-brag tap" disabled={sharing} onClick={(e) => { e.stopPropagation(); tap(() => void send())(); }}><Thumb of={brag.canvas} /><span><b class="d">Show someone</b>{fmt(brag.points)} in one pop</span><Icon name="share" size={24} /></button>}
       </div>
     </div>
   );
+}
+function Thumb({ of }: { of: HTMLCanvasElement }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => { ref.current?.getContext('2d')?.drawImage(of, 0, 0, 112, 112); }, [of]);
+  return <canvas ref={ref} width={112} height={112} aria-hidden="true" />;
 }
 /** The screen is the goo, so the face goes straight on the screen. */
 const Face = ({ wow }: { wow: boolean }) => (

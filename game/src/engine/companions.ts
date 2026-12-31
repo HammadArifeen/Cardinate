@@ -3,7 +3,7 @@ import { clone } from './clone';
 import { ABILITY_STEP } from './balance';
 import { cellByUid, drawHand, emit, freeCells, illegal, removeAt, toDiscard, type Ctx } from './ctx';
 import { cellAt, cellIndex, hasGoo, pipCell, pipPos, SIDE } from './grid';
-import { activation, moveTiles, setPip, type QueueItem } from './resolve';
+import { activation, moveTiles, setPip, zingUp, type QueueItem } from './resolve';
 import { cloneTile, copyTile, pipCount, rotateTile, upgradePip } from './tiles';
 
 const def = (id: CompanionId, name: string, rarity: CompanionDef['rarity'], target: CompanionDef['target'], ability: string, text: string, need: number[], bio: string): CompanionDef =>
@@ -32,7 +32,7 @@ const LIST: CompanionDef[] = [
     'Owns a comb. Has no hair. Asks that you not bring it up.'),
   def('freckle', 'Freckle', 'epic', 'cell', 'Flood', 'Fill every pip of a placed tile with goo, then it oozes.', [175, 163, 151, 139, 127],
     'Leaves the bath running on purpose.'),
-  def('boomer', 'Boomer', 'epic', 'none', 'Free Pop', 'Your next pop is free and counts as one size tier bigger.', [130, 121, 112, 103, 95],
+  def('boomer', 'Boomer', 'epic', 'none', 'Free Pop', 'Your next pop is free and pays one size tier higher.', [130, 121, 112, 103, 95],
     'Cannot be trusted with balloons, or silence.'),
 ];
 export const COMPANIONS = Object.fromEntries(LIST.map((d) => [d.id, d])) as Record<CompanionId, CompanionDef>;
@@ -138,6 +138,7 @@ export function runAbility(c: Ctx, target: AbilityTarget): QueueItem[] {
       spend();
       board[i] = rotateTile(board[i]!, true);
       emit(c, { e: 'spin', cell: cellAt(i), cw: true, tile: cloneTile(board[i]!), why: 'ability' });
+      zingUp(c, board[i]!.uid, 'roller');
       wake(i);
       break;
     }
@@ -173,7 +174,10 @@ export function runAbility(c: Ctx, target: AbilityTarget): QueueItem[] {
       const shift = d === 1 || d === 2 ? 1 : 4;
       const wrap = (k: number) => cellIndex(d % 2 ? { cx: (k + shift) % 5, cy } : { cx, cy: (k + shift) % 5 });
       const line = [0, 1, 2, 3, 4].map((k) => ({ from: cellIndex(d % 2 ? { cx: k, cy } : { cx, cy: k }), to: wrap(k) })).filter((m) => board[m.from]);
-      for (const uid of moveTiles(c, line, 'ability')) wake(cellByUid(st, uid));
+      for (const uid of moveTiles(c, line, 'ability')) {
+        zingUp(c, uid, 'pusher');
+        wake(cellByUid(st, uid));
+      }
       break;
     }
     case 'mimi': {

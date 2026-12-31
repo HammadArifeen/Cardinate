@@ -10,11 +10,13 @@ const config: CapacitorConfig = {
   backgroundColor: TEAL,
   loggingBehavior: 'debug',
   zoomEnabled: false,
-  android: { allowMixedContent: false },
+  // Shown instead of the game when the phone's web engine is too old to draw it.
+  server: { errorPath: 'unsupported.html' },
+  android: { allowMixedContent: false, minWebViewVersion: 113 },
   ios: { contentInset: 'never', scrollEnabled: false, allowsLinkPreview: false, preferredContentMode: 'mobile' },
   plugins: {
     SystemBars: { insetsHandling: 'native', initialViewportFitValueHint: 'cover', style: 'DARK' },
-    // init() hides the splash as soon as the game is ready; the timer is only a safety net.
+    // src/platform/native.ts hides the splash once the first screen is painted; the timer is only a safety net.
     SplashScreen: { launchAutoHide: true, launchShowDuration: 4000, launchFadeOutDuration: 250, backgroundColor: TEAL, androidScaleType: 'CENTER_CROP', showSpinner: false },
     LocalNotifications: { smallIcon: 'ic_stat_oozle', iconColor: '#FF3D8B' },
   },

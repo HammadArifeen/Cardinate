@@ -1,4 +1,4 @@
-import type { DoorKind, MutationId, RunConfig, RunPhase, RunState, ShopItem, Tile } from '../contract/types';
+import type { DoorKind, MutationId, RunConfig, RunPhase, RunState, ShopItem, Tile, TileKind } from '../contract/types';
 import { clone } from './clone';
 import { CRUMBS, GRIME, MIN_DECK, PRICES, RUN_STAGES, type RarityTable } from './balance';
 import { baseNeed, COMPANION_IDS } from './companions';
@@ -7,7 +7,7 @@ import { chooseMishap, dealMishap } from './mishaps';
 import { gainMutation, mut, MUTATIONS, offerMutations, storeUnlocked } from './mutations';
 import { hashSeed, int, pick, shuffle, weighted } from './rng';
 import { emptyStage, endRun, isBossIndex, startStage } from './stage';
-import { cloneTile, dudTile, fuseTiles, isSpecial, pipCount, randomPlain, randomSpecial, randomTile, starterDeck } from './tiles';
+import { cloneTile, dudTile, fuseTiles, isSpecial, pipCount, randomPlain, randomSpecial, randomTile, starterDeck, upgradePip } from './tiles';
 
 /** Mutations that do something in a single, target-less stage. */
 const DAILY_MUTATIONS: readonly MutationId[] = [
@@ -43,6 +43,26 @@ function dressDaily(s: RunState): void {
   shuffle(s, s.deck.filter((t) => !isSpecial(t) && !t.pips.includes(2))).slice(0, 5).forEach((t) => { s.deck = s.deck.filter((d) => d !== t); });
   s.deck.push(randomSpecial(s, 0.5), randomSpecial(s, 0.5), ...Array.from({ length: 6 }, () => randomPlain(s, 0.45)));
   shuffle(s, DAILY_MUTATIONS.slice()).slice(0, 2).forEach((id) => gainMutation(s, id));
+  makeThemWork(s);
+}
+
+/** Tiles a mutation is pointless without. */
+const PARTNER: Partial<Record<MutationId, readonly TileKind[] | 'fizz'>> = {
+  roller: ['spinR', 'spinL'], oneeighty: ['spinR', 'spinL'], pusher: ['shove'], force: ['shove'], puller: ['slurp'], vacuum: ['slurp'],
+  detonator: 'fizz', regrowth: 'fizz', fusewarm: 'fizz', defuse: 'fizz',
+};
+/** The Daily deals no tiles, so its deck must already hold a partner for each of its mutations. */
+function makeThemWork(s: RunState): void {
+  const wanted = s.mutations.map((m) => PARTNER[m.id]);
+  for (const want of wanted) {
+    if (want === 'fizz') {
+      const plain = shuffle(s, s.deck.filter((t) => !isSpecial(t) && t.pips.includes(1)));
+      while (s.deck.filter((t) => t.pips.includes(3)).length < 2) upgradePip(s, plain.pop()!, 3);
+    } else if (want && !s.deck.some((t) => want.includes(t.kind))) {
+      const spare = s.deck.filter((t) => isSpecial(t) && !wanted.some((w) => Array.isArray(w) && w.includes(t.kind)));
+      pick(s, spare).kind = pick(s, want);
+    }
+  }
 }
 
 const setPhase = (c: Ctx, phase: RunPhase): void => {
@@ -54,8 +74,8 @@ const inPhase = <K extends RunPhase['t']>(s: RunState, t: K): Extract<RunPhase, 
   return s.phase as Extract<RunPhase, { t: K }>;
 };
 
-/** 0..1: how good tiles found at this point are. */
-const quality = (s: RunState): number => Math.min(1, s.stage.index / (RUN_STAGES - 1) + mut(s, 'lucky') * 0.2);
+/** How good tiles found at this point are: 0..1 over the run, and Lucky Sock always goes on top. */
+const quality = (s: RunState): number => Math.min(1, s.stage.index / (RUN_STAGES - 1)) + mut(s, 'lucky') * 0.2;
 
 // ---- draft -------------------------------------------------------------------------------------------------
 

@@ -69,6 +69,20 @@ describe('companions', () => {
     r.state.ability.charge = r.state.ability.need - 1;
     expect(act(r.state, { t: 'place', hand: 0, cell: { cx: 0, cy: 0 } }).state.ability).toMatchObject({ ready: true, charge: s.ability.need });
   });
+  it('their spins and shoves feed Lazy Susan and Elbow Grease too', () => {
+    const zings = (companion: CompanionId, target: AbilityTarget, mutation: 'roller' | 'pusher') =>
+      find(use(companion, target, (s) => { s.mutations.push({ id: mutation, n: 1 }); }).events, 'pipSet').filter((e) => e.pip === 2 && e.why === 'mutation').length;
+    expect(zings('twirl', { cell: C }, 'roller')).toBe(1);
+    expect(zings('twirl', { cell: C }, 'pusher')).toBe(0);
+    expect(zings('shuv', { cell: C, dir: 1 }, 'pusher')).toBe(2);
+  });
+  it("Boomer's pop pays a tier more, but the floor follows the real size", () => {
+    const s = scene({ board: { '2,2': tile(FULL) }, run: { companion: 'boomer' } });
+    const at9 = engine.previewPop(s, pip(2, 2, 4))!;
+    s.stage.freePop = true;
+    expect(engine.previewPop(s, pip(2, 2, 4))).toMatchObject({ tier: at9.tier + 1, slick: 0 });
+    expect(engine.companions.boomer.text).toContain('pays one size tier higher');
+  });
   it('refuses to act uncharged or on a bad target', () => {
     const s = newRun();
     expect(engine.apply(s, { t: 'ability', target: { pip: pip(0, 0, 0) } }).error).toBeTruthy();
